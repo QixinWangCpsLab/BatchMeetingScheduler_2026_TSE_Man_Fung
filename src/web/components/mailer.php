@@ -79,10 +79,15 @@ function send_entry_mail(string $to, string $toName, string $subject, string $bo
 
 function entry_mail_body(array $exam, string $studentId, string $password): string
 {
-    return $exam['title'] . "\n\n"
+    $body = $exam['title'] . "\n\n"
         . 'Entry code: ' . $exam['exam_code'] . "\n"
         . 'Login name: ' . $studentId . "\n"
         . 'Password: ' . $password . "\n\n"
         . 'Open ' . root_url() . " and sign in.\n"
         . "In Login as, choose Student.\n";
+    $note = trim(str_replace(["\r\n", "\r"], "\n", (string) ($exam['email_message'] ?? '')));
+    if ($note !== '') {
+        $body .= "\n" . $note . "\n";
+    }
+    return $body;
 }

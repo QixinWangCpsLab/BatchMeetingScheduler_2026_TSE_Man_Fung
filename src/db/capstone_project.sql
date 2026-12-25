@@ -73,6 +73,7 @@ CREATE TABLE `exam` (
   `slot_length_min` INT NOT NULL COMMENT 'Length of each bookable slot in minutes.',
   `preference_limit` INT NOT NULL DEFAULT 3 COMMENT 'Maximum number of preferences a group may submit per round.',
   `acceptance_mode` ENUM ('fcfs', 'sealed') NOT NULL DEFAULT 'fcfs' COMMENT 'fcfs is real-time acceptance: a group takes a still-available timeslot at submission time. sealed is later acceptance: preferences are held and assigned together after the round deadline.',
+  `email_message` LONGTEXT NULL DEFAULT '' COMMENT 'Optional note included in every entry email to students. Blank sends the entry code only.',
   `status` ENUM ('draft', 'active', 'completed') NOT NULL DEFAULT 'draft' COMMENT 'Overall lifecycle status of the exam.',
   `created_by_admin_username` VARCHAR(64) NOT NULL COMMENT 'Username of the admin who created the exam.',
   `updated_at` DATETIME NOT NULL DEFAULT (CURRENT_TIMESTAMP) COMMENT 'Timestamp when the exam was last updated.'

@@ -175,6 +175,12 @@ try {
             respond($result);
         }
         if ($action === 'finish') {
+            $saved = save_email_message_action($admin, $examId, (string) ($_POST['email_message'] ?? ''));
+            if (!$saved['ok']) {
+                $saved['redirect'] = wizard_url($examId, 5);
+                respond($saved);
+            }
+            $exam['email_message'] = (string) $saved['email_message'];
             $send = post_str('send_now') === '1';
             $open = post_str('open_now') === '1';
             if ($send && !mail_is_configured()) {
@@ -493,6 +499,7 @@ try {
         $body .= '</ul>';
         $mailReady = mail_is_configured();
         $body .= '<form class="js-form" method="post">' . csrf_input() . '<input type="hidden" name="action" value="finish"><input type="hidden" name="exam_id" value="' . e($examId) . '">';
+        $body .= textarea_field('email_message', 'Message to students', (string) ($exam['email_message'] ?? ''), ['rows' => 4, 'help' => 'Added to every entry email. Leave this blank to send only the entry code.']);
         $body .= '<div class="form-check"><input class="form-check-input" type="checkbox" name="send_now" id="send_now" value="1"' . ($mailReady ? '' : ' disabled') . '><label class="form-check-label" for="send_now">Send each student their entry code now</label></div>';
         if (!$mailReady) {
             $body .= '<p class="form-text">Email is not configured. Finish without sending, then download the spreadsheet.</p>';

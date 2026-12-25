@@ -376,6 +376,19 @@ function text_field(string $name, string $label, string $value, array $opts = []
     return field_wrap($label, $id, $control, (string) ($opts['help'] ?? ''), (string) ($opts['error'] ?? ''));
 }
 
+function textarea_field(string $name, string $label, string $value, array $opts = []): string
+{
+    $id = (string) ($opts['id'] ?? $name);
+    $rows = (int) ($opts['rows'] ?? 4);
+    $class = 'form-control' . (!empty($opts['error']) ? ' is-invalid' : '');
+    $attrs = '';
+    if (!empty($opts['help'])) {
+        $attrs .= ' aria-describedby="' . e($id) . '-help"';
+    }
+    $control = '<textarea class="' . $class . '" name="' . e($name) . '" id="' . e($id) . '" rows="' . $rows . '" data-initial="' . e($value) . '"' . $attrs . '>' . e($value) . '</textarea>';
+    return field_wrap($label, $id, $control, (string) ($opts['help'] ?? ''), (string) ($opts['error'] ?? ''));
+}
+
 function select_field(string $name, string $label, string $value, array $options, array $opts = []): string
 {
     $id = (string) ($opts['id'] ?? $name);

@@ -93,6 +93,10 @@ try {
     if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
         require_post_csrf();
         $action = (string) ($_POST['action'] ?? '');
+        if ($action === 'save_message') {
+            $saved = save_email_message_action($admin, $examId, (string) ($_POST['email_message'] ?? ''));
+            respond_back($saved, $back);
+        }
         if ($action === 'send_pending') {
             if (!$mailReady) {
                 respond_back(['ok' => false, 'message' => 'Email is not configured. You can still download the spreadsheet.'], $back);
@@ -143,7 +147,13 @@ try {
         respond_back(['ok' => false, 'message' => 'That action is not available.'], $back);
     }
 
-    $body = '';
+    $body = '<section class="panel mb-4"><form class="js-form" method="post">';
+    $body .= csrf_input();
+    $body .= '<input type="hidden" name="action" value="save_message">';
+    $body .= '<input type="hidden" name="exam_id" value="' . e($examId) . '">';
+    $body .= textarea_field('email_message', 'Message to students', (string) ($exam['email_message'] ?? ''), ['rows' => 4, 'help' => 'Added to every entry email. Leave this blank to send only the entry code. Save it before you send.']);
+    $body .= '<button class="btn btn-outline-secondary" type="submit" data-busy-label="Saving">Save message</button>';
+    $body .= '</form></section>';
     if (!$mailReady) {
         $body .= '<div class="alert alert-warning" role="status">Email is not configured. You can still download the spreadsheet.</div>';
     }
