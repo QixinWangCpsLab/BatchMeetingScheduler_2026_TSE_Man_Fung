@@ -225,7 +225,11 @@ function commit_import(string $examId, string $adminUsername, array $preview): a
     $imported = 0;
     $skipped = 0;
     $groupIds = [];
+    try {
     db_tx(static function () use ($examId, $adminUsername, $rows, $renames, $kind, $now, &$imported, &$skipped, &$groupIds): void {
+        if (lock_exam($examId) === null) {
+            throw new RuntimeException('missing-exam');
+        }
         foreach ($renames as $rename) {
             if (!is_uuid((string) ($rename['group_id'] ?? ''))) {
                 continue;
@@ -247,11 +251,11 @@ function commit_import(string $examId, string $adminUsername, array $preview): a
             $members = [];
             foreach ($bucket as $row) {
                 $studentId = (string) $row['student_id'];
-                $exists = db_value(
-                    'SELECT COUNT(*) FROM student_account WHERE exam_id = ? AND student_id = ?',
+                $exists = db_one(
+                    'SELECT student_id FROM student_account WHERE exam_id = ? AND student_id = ? FOR UPDATE',
                     [$examId, $studentId]
                 );
-                if ((int) $exists > 0) {
+                if ($exists !== null) {
                     $skipped++;
                     continue;
                 }
@@ -289,6 +293,12 @@ function commit_import(string $examId, string $adminUsername, array $preview): a
             $groupIds[] = $groupId;
         }
     });
+    } catch (Throwable $e) {
+        if ($e->getMessage() === 'missing-exam') {
+            return ['ok' => false, 'imported' => 0, 'skipped' => 0, 'groups' => 0, 'message' => 'That exam is not available.'];
+        }
+        throw $e;
+    }
     if ($imported > 0) {
         touch_exam($examId);
         audit_write(
@@ -300,5 +310,5 @@ function commit_import(string $examId, string $adminUsername, array $preview): a
             'Imported ' . $imported . ' students into ' . count($groupIds) . ' groups.'
         );
     }
-    return ['imported' => $imported, 'skipped' => $skipped, 'groups' => count($groupIds)];
+    return ['ok' => true, 'imported' => $imported, 'skipped' => $skipped, 'groups' => count($groupIds)];
 }

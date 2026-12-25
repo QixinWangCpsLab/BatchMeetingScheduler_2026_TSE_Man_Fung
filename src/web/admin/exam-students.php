@@ -107,15 +107,6 @@ try {
         if ($action === 'export_roster') {
             send_roster_export($exam, (string) $admin['username'], $back);
         }
-        if ($action === 'download') {
-            $result = download_credentials($exam, (string) $admin['username']);
-            if (!$result['ok']) {
-                respond_back($result, $back);
-            }
-            flash('Downloaded credentials for ' . (int) $result['count'] . ' students.');
-            session_write_close();
-            send_download((string) $result['path'], (string) $result['filename']);
-        }
         if ($completed && in_array($action, ['preview_import', 'commit_import'], true)) {
             respond_back(['ok' => false, 'message' => 'This exam is completed.'], $back);
         }
@@ -149,6 +140,9 @@ try {
             }
             $result = commit_import($examId, (string) $admin['username'], $preview);
             clear_import_preview($examId);
+            if (empty($result['ok'])) {
+                respond_back(['ok' => false, 'message' => (string) ($result['message'] ?? 'The students were not imported.')], $back);
+            }
             $message = 'Imported ' . $result['imported'] . ' students.';
             if ($result['skipped'] > 0) {
                 $message .= ' ' . $result['skipped'] . ' rows were skipped.';
@@ -163,7 +157,7 @@ try {
             if ($student === null) {
                 $result = ['ok' => false, 'message' => 'That student is not in this exam.'];
             } elseif (!$mailReady) {
-                $result = ['ok' => false, 'message' => 'Email is not configured. Download the spreadsheet instead.'];
+                $result = ['ok' => false, 'message' => 'Email is not configured.'];
             } else {
                 $again = student_has_delivery($examId, (string) $student['student_id']);
                 $result = issue_email_credential($exam, $student, (string) $admin['username'], $again);
@@ -189,9 +183,9 @@ try {
     $filter = one_of((string) ($_GET['filter'] ?? 'all'), ['all', 'never', 'failed', 'disabled'], 'all');
     $body = '';
     if (!$mailReady) {
-        $body .= '<div class="alert alert-warning" role="status">Email is not configured. Download the spreadsheet instead.</div>';
+        $body .= '<div class="alert alert-warning" role="status">Email is not configured.</div>';
     }
-    $body .= '<p>Accounts on this page belong to this exam only. The same student ID can exist in another exam. Export roster puts each session on its own sheet. A sheet lists only the students assigned to that session. Students with no time slot are on a sheet named No time slot. Passwords stay as they are.</p>';
+    $body .= '<p>Accounts on this page belong to this exam only. The same student ID can exist in another exam. To email entry codes, open Email. Export roster does not change passwords.</p>';
     $body .= filter_bar('Students', [
         'all' => 'All',
         'never' => 'Has not signed in',
@@ -236,9 +230,6 @@ try {
     $body .= '<input type="hidden" name="student_id" id="enable-id" value="">';
     $body .= '<p id="enable-text"></p>';
     $body .= modal_end('Enable for this exam');
-    $body .= modal_start('download-modal', 'Download credentials', 'download', ['exam_id' => $examId], 'js-download');
-    $body .= '<p>This file is the only copy of these passwords. Downloading replaces any password already sent.</p>';
-    $body .= modal_end('Download credentials');
     $body .= detail_canvas('Student');
     $boot = json_encode(['url' => $detailUrl, 'detailUrl' => $detailUrl], JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT);
     $body .= '<script>
@@ -290,15 +281,14 @@ try {
     });
     </script>';
 
-    $actions = '';
+    $actions = '<a class="btn btn-poly" href="' . e(app_url('admin/exam-deliveries.php?exam=' . rawurlencode($examId))) . '">Send entry codes</a>';
     if (!$completed) {
         $actions .= '<button class="btn btn-outline-secondary" type="button" data-bs-toggle="collapse" data-bs-target="#import-panel">Import more students</button>';
     }
     $actions .= roster_export_form($examId);
-    $actions .= '<button class="btn btn-poly" type="button" data-bs-toggle="modal" data-bs-target="#download-modal">Download credentials</button>';
     render_admin($admin, [
         'title' => 'Students',
-        'subtitle' => 'Each student signs in to this exam with the student ID from the spreadsheet.',
+        'subtitle' => 'Sign-in names for this exam. Entry codes are sent from Email.',
         'nav' => 'exams',
         'exam' => $exam,
         'exam_nav' => 'students',

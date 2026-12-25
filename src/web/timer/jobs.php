@@ -42,13 +42,17 @@ function dispatch_result_mail(array $result): array
 function system_open_round(string $roundId): array
 {
     $result = db_tx(static function () use ($roundId): array {
+        $peek = db_one('SELECT exam_id FROM exam_round WHERE round_id = ?', [$roundId]);
+        if ($peek === null) {
+            return ['ok' => true, 'mail' => [], 'message' => 'Round was not waiting to open.'];
+        }
+        $exam = lock_exam((string) $peek['exam_id']);
+        if ($exam === null || (string) $exam['status'] === 'completed') {
+            return ['ok' => false, 'mail' => [], 'message' => 'That exam is not available.'];
+        }
         $round = db_one('SELECT * FROM exam_round WHERE round_id = ? FOR UPDATE', [$roundId]);
         if ($round === null || (string) $round['status'] !== 'pending') {
             return ['ok' => true, 'mail' => [], 'message' => 'Round was not waiting to open.'];
-        }
-        $exam = db_one('SELECT * FROM exam WHERE exam_id = ? FOR UPDATE', [$round['exam_id']]);
-        if ($exam === null || (string) $exam['status'] === 'completed') {
-            return ['ok' => false, 'mail' => [], 'message' => 'That exam is not available.'];
         }
         $now = hk_now();
         $start = hk_parse((string) $round['start_at']);
@@ -58,7 +62,7 @@ function system_open_round(string $roundId): array
         }
         $mail = [];
         $others = db_all(
-            'SELECT * FROM exam_round WHERE exam_id = ? AND status = "open" AND round_id <> ? FOR UPDATE',
+            'SELECT * FROM exam_round WHERE exam_id = ? AND status = "open" AND round_id <> ? ORDER BY round_id FOR UPDATE',
             [$exam['exam_id'], $roundId]
         );
         foreach ($others as $other) {

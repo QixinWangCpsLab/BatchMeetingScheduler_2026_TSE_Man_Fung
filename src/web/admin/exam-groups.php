@@ -173,7 +173,7 @@ try {
 
     render_admin($admin, [
         'title' => 'Groups',
-        'subtitle' => 'An individual student is a group of one.',
+        'subtitle' => 'Students who present together share a group. One student alone is still one group.',
         'nav' => 'exams',
         'exam' => $exam,
         'exam_nav' => 'groups',

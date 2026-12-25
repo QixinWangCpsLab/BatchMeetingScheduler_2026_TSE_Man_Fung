@@ -23,7 +23,7 @@
 --   listed those two, then was moved by hand to 09:45, so the assignment says
 --   "Not on their list". 10:00 is still empty. Group 4 (Judy, Karl) listed only
 --   the two taken 09:00 chairs, so the waiting reason is "Every choice was
---   taken". Leo (22000007d) downloaded an entry code and has no list. Mallory
+--   taken". Leo (22000007d) was sent an entry code and has no list. Mallory
 --   (22000011d) is disabled, has no list, and was never sent a code. Ivan's
 --   invitation failed. Judy and Karl have no delivery row. The dashboard
 --   therefore shows 1 invitation email failed, and 4 students (Ivan, Judy,
@@ -309,7 +309,7 @@ VALUES
     ('01900001-0000-7000-8000-000000000903', 'entry', '22000003d', @exam_fcfs, NULL, 'teacher.demo', 'sent', @mail_at, @mail_done, NULL),
     ('01900001-0000-7000-8000-000000000904', 'entry', '22000004d', @exam_fcfs, NULL, 'teacher.demo', 'sent', @mail_at, @mail_done, NULL),
     ('01900001-0000-7000-8000-000000000905', 'entry', '22000005d', @exam_fcfs, NULL, 'teacher.demo', 'failed', @mail_at, @mail_done, 'The mail server rejected the address.'),
-    ('01900001-0000-7000-8000-000000000906', 'entry', '22000007d', @exam_fcfs, NULL, 'teacher.demo', 'downloaded', @mail_at, @mail_done, NULL),
+    ('01900001-0000-7000-8000-000000000906', 'entry', '22000007d', @exam_fcfs, NULL, 'teacher.demo', 'sent', @mail_at, @mail_done, NULL),
     ('01900002-0000-7000-8000-000000000911', 'entry', '22000001d', @exam_sealed, NULL, 'prof.demo', 'sent', @sub_sealed, DATE_ADD(@sub_sealed, INTERVAL 1 MINUTE), NULL),
     ('01900002-0000-7000-8000-000000000912', 'entry', '23000001d', @exam_sealed, NULL, 'prof.demo', 'sent', @sub_sealed, DATE_ADD(@sub_sealed, INTERVAL 1 MINUTE), NULL),
     ('01900002-0000-7000-8000-000000000913', 'entry', '23000002d', @exam_sealed, NULL, 'prof.demo', 'sent', @sub_sealed, DATE_ADD(@sub_sealed, INTERVAL 1 MINUTE), NULL),

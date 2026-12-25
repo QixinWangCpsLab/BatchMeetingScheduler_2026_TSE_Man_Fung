@@ -30,7 +30,7 @@ try {
             $html .= '<p>' . e((string) $row['error_message']) . '</p>';
         }
         if ($row['status'] === 'failed' && $mailReady && in_array((string) $row['email_type'], ['entry', 'result', 'time_change'], true)) {
-            $html .= '<button type="button" class="btn btn-outline-secondary retry-mail" data-id="' . e($row['delivery_id']) . '" data-name="' . e($row['display_name']) . '" data-kind="' . e((string) $row['email_type']) . '">Retry</button>';
+            $html .= '<button type="button" class="btn btn-outline-secondary retry-mail" data-id="' . e($row['delivery_id']) . '" data-name="' . e($row['display_name']) . '" data-kind="' . e((string) $row['email_type']) . '">Resend</button>';
         }
         $html .= reference_line((string) $row['delivery_id']);
         json_out(['ok' => true, 'title' => (string) $row['display_name'], 'html' => $html]);
@@ -63,7 +63,7 @@ try {
         foreach ($rows as $row) {
             $actions = '';
             if ($row['status'] === 'failed' && $mailReady && in_array((string) $row['email_type'], ['entry', 'result', 'time_change'], true)) {
-                $actions = '<button type="button" class="btn btn-link retry-mail" data-id="' . e($row['delivery_id']) . '" data-name="' . e($row['display_name']) . '" data-kind="' . e((string) $row['email_type']) . '">Retry</button>';
+                $actions = '<button type="button" class="btn btn-link retry-mail" data-id="' . e($row['delivery_id']) . '" data-name="' . e($row['display_name']) . '" data-kind="' . e((string) $row['email_type']) . '">Resend</button>';
             }
             $mapped[] = [
                 'id' => (string) $row['delivery_id'],
@@ -82,8 +82,6 @@ try {
             $emptyHtml = '<div class="empty-state"><p>No email has been sent for this exam yet.</p>';
             if ($mailReady && $pendingCount > 0) {
                 $emptyHtml .= '<button type="button" class="btn btn-poly" data-bs-toggle="modal" data-bs-target="#send-modal">Send to everyone who has not received mail</button>';
-            } elseif (!$mailReady) {
-                $emptyHtml .= '<a class="btn btn-poly" href="' . e(app_url(exam_href('exam-students.php', $examId))) . '">Download the spreadsheet</a>';
             }
             $emptyHtml .= '</div>';
         }
@@ -99,7 +97,7 @@ try {
         }
         if ($action === 'send_pending') {
             if (!$mailReady) {
-                respond_back(['ok' => false, 'message' => 'Email is not configured. You can still download the spreadsheet.'], $back);
+                respond_back(['ok' => false, 'message' => 'Email is not configured.'], $back);
             }
             $students = students_without_delivery($examId);
             if ($students === []) {
@@ -127,18 +125,9 @@ try {
                 respond_back(['ok' => false, 'message' => 'Only a failed email can be retried.'], $back);
             }
             if (!$mailReady) {
-                respond_back(['ok' => false, 'message' => 'Email is not configured. You can still download the spreadsheet.'], $back);
+                respond_back(['ok' => false, 'message' => 'Email is not configured.'], $back);
             }
             respond_back(retry_exam_delivery($admin, $exam, $delivery), $back);
-        }
-        if ($action === 'download') {
-            $result = download_credentials($exam, (string) $admin['username']);
-            if (!$result['ok']) {
-                respond_back($result, $back);
-            }
-            flash('Downloaded credentials for ' . (int) $result['count'] . ' students.');
-            session_write_close();
-            send_download((string) $result['path'], (string) $result['filename']);
         }
         respond_back(['ok' => false, 'message' => 'That action is not available.'], $back);
     }
@@ -151,13 +140,13 @@ try {
     $body .= '<button class="btn btn-outline-secondary" type="submit" data-busy-label="Saving">Save message</button>';
     $body .= '</form></section>';
     if (!$mailReady) {
-        $body .= '<div class="alert alert-warning" role="status">Email is not configured. You can still download the spreadsheet.</div>';
+        $body .= '<div class="alert alert-warning" role="status">Email is not configured.</div>';
     }
     if ($pendingCount === 0) {
         $body .= '<p>Every student has already received an entry code. To replace a password that was already sent, use Email again on the student page.</p>';
     } else {
         $noun = $pendingCount === 1 ? 'student has' : 'students have';
-        $body .= '<p>' . e((string) $pendingCount) . ' ' . $noun . ' not been sent an entry code. Students who were already sent a code, or whose spreadsheet was downloaded, are not included.</p>';
+        $body .= '<p>' . e((string) $pendingCount) . ' ' . $noun . ' not been sent an entry code. Students who already have an entry code are not included.</p>';
     }
     $body .= filter_bar('Email', ['all' => 'All', 'failed' => 'Failed'], one_of((string) ($_GET['filter'] ?? 'all'), ['all', 'failed'], 'all'));
     $body .= '<div id="list-empty" hidden></div>' . list_error_html() . '<table id="delivery-table"></table>';
@@ -168,13 +157,10 @@ try {
         $body .= '<p>To replace a password that was already sent, use Email again on the student page.</p>';
         $body .= modal_end($sentence, false, 'Sending');
     }
-    $body .= modal_start('retry-modal', 'Retry this email', 'retry', ['exam_id' => $examId]);
+    $body .= modal_start('retry-modal', 'Resend this email', 'retry', ['exam_id' => $examId]);
     $body .= '<input type="hidden" name="delivery_id" id="retry-id" value="">';
     $body .= '<p id="retry-text"></p>';
     $body .= modal_end('Send a new password', false, 'Sending');
-    $body .= modal_start('download-modal', 'Download credentials', 'download', ['exam_id' => $examId], 'js-download');
-    $body .= '<p>This file is the only copy of these passwords. Downloading replaces any password already sent.</p>';
-    $body .= modal_end('Download credentials');
     $body .= detail_canvas('Email');
     $boot = json_encode(['url' => $detailUrl, 'detailUrl' => $detailUrl], JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT);
     $body .= '<script>
@@ -203,8 +189,8 @@ try {
             const kind = button.dataset.kind || "entry";
             const who = button.dataset.name || "This student";
             const sentence = kind === "entry"
-                ? who + " will receive a new entry password. The old password will stop working. The failed row stays in the list."
-                : "Send this " + (kind === "time_change" ? "time change" : "result") + " email to " + who + " again. The password does not change. The failed row stays in the list.";
+                ? who + " will receive a new entry password. The old password will stop working. This row will show Resent."
+                : "Send this " + (kind === "time_change" ? "time change" : "result") + " email to " + who + " again. The password does not change. This row will show Resent.";
             document.getElementById("retry-text").textContent = sentence;
             document.querySelector("#retry-modal button[type=submit]").textContent = kind === "entry" ? "Send a new password" : "Send again";
             bootstrap.Modal.getOrCreateInstance(document.getElementById("retry-modal")).show();
@@ -216,10 +202,9 @@ try {
     if ($mailReady && $pendingCount > 0) {
         $actions .= '<button class="btn btn-poly" type="button" data-bs-toggle="modal" data-bs-target="#send-modal">Send to everyone who has not received mail</button>';
     }
-    $actions .= '<button class="btn btn-outline-secondary" type="button" data-bs-toggle="modal" data-bs-target="#download-modal">Download the spreadsheet</button>';
     render_admin($admin, [
         'title' => 'Email',
-        'subtitle' => 'Entry codes, results, and time changes are listed here. A failed send stays in the list.',
+        'subtitle' => 'Entry codes, results, and time changes are listed here. Resend a failed row, and that row shows Resent.',
         'nav' => 'exams',
         'exam' => $exam,
         'exam_nav' => 'email',
@@ -261,9 +246,6 @@ function delivery_what(array $row): string
     if ($type === 'time_change') {
         return 'Time change';
     }
-    if (($row['status'] ?? '') === 'downloaded') {
-        return 'Downloaded by admin';
-    }
     return (int) ($row['earlier_count'] ?? 0) === 0 ? 'Entry code' : 'New password';
 }
 
@@ -272,6 +254,9 @@ function retry_exam_delivery(array $admin, array $exam, array $delivery): array
     $type = (string) ($delivery['email_type'] ?? '');
     if ($type === 'entry') {
         $result = issue_email_credential($exam, $delivery, (string) $admin['username'], true);
+        if (!empty($result['attempted'])) {
+            mark_delivery_resent((string) $delivery['delivery_id']);
+        }
         if (!empty($result['ok'])) {
             $result['message'] = 'A new entry password was sent to ' . $delivery['display_name'] . '.';
         }
@@ -295,9 +280,13 @@ function retry_exam_delivery(array $admin, array $exam, array $delivery): array
     } else {
         return ['ok' => false, 'message' => 'That email cannot be retried from this page.'];
     }
+    $attempted = (int) ($mail['sent'] ?? 0) + (int) ($mail['failed'] ?? 0) > 0;
+    if ($attempted) {
+        mark_delivery_resent((string) $delivery['delivery_id']);
+    }
     $ok = (int) ($mail['sent'] ?? 0) > 0 && (int) ($mail['failed'] ?? 0) === 0;
     return [
         'ok' => $ok,
-        'message' => $ok ? 'The email was sent again.' : 'The email could not be sent. The failed row stays in the list.',
+        'message' => $ok ? 'The email was sent again.' : 'The email could not be sent.',
     ];
 }

@@ -55,7 +55,7 @@ try {
         $items[] = [
             'exam' => (string) $round['title'],
             'text' => $round['title'] . ' round ' . $round['round_index'] . ' closes ' . $when,
-            'label' => 'Open round',
+            'label' => 'View round',
             'href' => app_url('admin/exam-rounds.php?exam=' . rawurlencode((string) $round['exam_id'])),
         ];
     }
@@ -72,7 +72,7 @@ try {
         $items[] = [
             'exam' => (string) $row['title'],
             'text' => (int) $row['failed_count'] . ' entry emails failed',
-            'label' => 'Review email',
+            'label' => 'See failed emails',
             'href' => app_url('admin/exam-deliveries.php?exam=' . rawurlencode((string) $row['exam_id']) . '&filter=failed'),
         ];
     }
@@ -100,7 +100,7 @@ try {
          WHERE ea.admin_username = ?
            AND NOT EXISTS (
                 SELECT 1 FROM credential_delivery d
-                WHERE d.exam_id = s.exam_id AND d.student_id = s.student_id AND d.email_type = "entry" AND d.status IN ("sent", "downloaded")
+                WHERE d.exam_id = s.exam_id AND d.student_id = s.student_id AND d.email_type = "entry" AND d.status = "sent"
            )
          GROUP BY e.exam_id, e.title',
         [$username]
@@ -109,7 +109,7 @@ try {
         $items[] = [
             'exam' => (string) $row['title'],
             'text' => (int) $row['missing_count'] . ' students have not been sent their entry code',
-            'label' => 'Review email',
+            'label' => 'Send entry codes',
             'href' => app_url('admin/exam-deliveries.php?exam=' . rawurlencode((string) $row['exam_id'])),
         ];
     }

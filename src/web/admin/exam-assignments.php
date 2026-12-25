@@ -288,7 +288,7 @@ try {
 
     render_admin($admin, [
         'title' => 'Results',
-        'subtitle' => 'Check who sits where, and move a group when a chair should change.',
+        'subtitle' => 'See who has which time, and move a group when that time should change.',
         'nav' => 'exams',
         'exam' => $exam,
         'exam_nav' => 'results',

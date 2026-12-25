@@ -10,6 +10,14 @@ require_once __DIR__ . '/template/result.php';
 require_once __DIR__ . '/template/time_change.php';
 require_once __DIR__ . '/template/admin_account.php';
 
+function mark_delivery_resent(string $deliveryId): void
+{
+    db_exec(
+        'UPDATE credential_delivery SET status = "resent" WHERE delivery_id = ? AND status = "failed"',
+        [$deliveryId]
+    );
+}
+
 function complete_delivery(string $deliveryId, ?string $error): void
 {
     $finished = hk_now()->format('Y-m-d H:i:s');

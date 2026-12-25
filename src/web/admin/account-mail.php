@@ -43,6 +43,14 @@ try {
             }
             audit_write(null, null, null, (string) $admin['username'], 'password_resent', 'Resent the password email for ' . $username . '.');
             $mail = send_admin_account_mail((string) $admin['username'], $row, $password);
+            $deliveryId = post_str('delivery_id');
+            if ($deliveryId !== '') {
+                db_exec(
+                    'UPDATE credential_delivery SET status = "resent"
+                     WHERE delivery_id = ? AND recipient_admin_username = ? AND email_type = "admin_account" AND status = "failed"',
+                    [$deliveryId, $username]
+                );
+            }
             respond([
                 'ok' => !empty($mail['ok']),
                 'message' => (string) $mail['message'],
@@ -61,7 +69,7 @@ try {
          WHERE d.email_type = "admin_account"
          ORDER BY d.requested_at DESC, d.delivery_id DESC'
     );
-    $body = '<p>Each resend creates a new password and a new row. The old row stays. The password is not shown on this page.</p>';
+    $body = '<p>Each resend creates a new password and a new row. A failed row becomes Resent and no longer has a button. The password is not shown on this page.</p>';
     if ($rows === []) {
         $body .= empty_state('No admin password email has been sent yet.', 'New admin', app_url('admin/admins.php'));
     } else {
@@ -74,12 +82,17 @@ try {
             $body .= '<td>' . e($row['email']) . '</td>';
             $body .= '<td>' . delivery_badge((string) $row['status']) . '</td>';
             $body .= '<td>' . e($row['requester_name'] ?: '—') . '</td>';
-            $body .= '<td><button type="button" class="btn btn-link resend-admin" data-username="' . e($row['recipient_admin_username']) . '" data-name="' . e($row['display_name']) . '">Resend</button></td>';
+            $body .= '<td>';
+            if ((string) $row['status'] !== 'resent') {
+                $body .= '<button type="button" class="btn btn-link resend-admin" data-id="' . e((string) $row['delivery_id']) . '" data-username="' . e($row['recipient_admin_username']) . '" data-name="' . e($row['display_name']) . '">Resend</button>';
+            }
+            $body .= '</td>';
             $body .= '</tr>';
         }
         $body .= '</tbody></table>';
     }
     $body .= modal_start('resend-modal', 'Resend password', 'resend');
+    $body .= '<input type="hidden" name="delivery_id" id="resend-id" value="">';
     $body .= '<input type="hidden" name="username" id="resend-username" value="">';
     $body .= '<p id="resend-text"></p>';
     $body .= modal_end('Send a new password', false, 'Sending');
@@ -88,6 +101,7 @@ try {
         const button = event.target.closest(".resend-admin");
         if (!button) { return; }
         const form = document.querySelector("#resend-modal form");
+        form.querySelector("#resend-id").value = button.dataset.id || "";
         form.querySelector("#resend-username").value = button.dataset.username || "";
         document.getElementById("resend-text").textContent = "Send a new password to " + (button.dataset.name || "this account") + ". The password stays hidden. The old password stops working.";
         bootstrap.Modal.getOrCreateInstance(document.getElementById("resend-modal")).show();

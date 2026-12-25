@@ -81,22 +81,22 @@ function render_error_page(string $message): void
 function exam_nav_html(array $exam, string $active): string
 {
     $items = [
-        'overview' => ['Overview', 'admin/exam.php'],
-        'rounds' => ['Rounds', 'admin/exam-rounds.php'],
-        'timeslots' => ['Timeslots', 'admin/exam-timeslots.php'],
-        'groups' => ['Groups', 'admin/exam-groups.php'],
-        'students' => ['Students', 'admin/exam-students.php'],
-        'results' => ['Results', 'admin/exam-assignments.php'],
-        'email' => ['Email', 'admin/exam-deliveries.php'],
-        'access' => ['Access', 'admin/exam-access.php'],
-        'activity' => ['Activity', 'admin/exam-audit.php'],
+        'overview' => ['Overview', 'Where this exam stands', 'admin/exam.php'],
+        'rounds' => ['Rounds', 'Open a round, or close it to assign times', 'admin/exam-rounds.php'],
+        'timeslots' => ['Timeslots', 'Times students can choose', 'admin/exam-timeslots.php'],
+        'groups' => ['Groups', 'Who presents together', 'admin/exam-groups.php'],
+        'students' => ['Students', 'Accounts and who is in which group', 'admin/exam-students.php'],
+        'results' => ['Results', 'Who has which time', 'admin/exam-assignments.php'],
+        'email' => ['Email', 'Send entry codes and see mail', 'admin/exam-deliveries.php'],
+        'access' => ['Access', 'Who can manage this exam', 'admin/exam-access.php'],
+        'activity' => ['Activity', 'What changed', 'admin/exam-audit.php'],
     ];
     $html = '<nav class="exam-nav" aria-label="Exam">';
-    foreach ($items as $key => [$label, $path]) {
+    foreach ($items as $key => [$label, $hint, $path]) {
         $href = app_url($path . '?exam=' . rawurlencode((string) $exam['exam_id']));
         $current = $key === $active ? ' aria-current="page"' : '';
         $class = $key === $active ? ' class="is-current"' : '';
-        $html .= '<a href="' . e($href) . '"' . $class . $current . '>' . e($label) . '</a>';
+        $html .= '<a href="' . e($href) . '" title="' . e($hint) . '"' . $class . $current . '>' . e($label) . '</a>';
     }
     $html .= '</nav>';
     return $html;

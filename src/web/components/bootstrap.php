@@ -33,7 +33,6 @@ require_once dirname(__DIR__) . '/excel/read.php';
 require_once dirname(__DIR__) . '/excel/write.php';
 require_once dirname(__DIR__) . '/excel/download.php';
 require_once dirname(__DIR__) . '/excel/import.php';
-require_once dirname(__DIR__) . '/excel/credentials.php';
 require_once dirname(__DIR__) . '/excel/roster.php';
 require_once dirname(__DIR__) . '/email/mailer.php';
 require_once dirname(__DIR__) . '/email/notify.php';

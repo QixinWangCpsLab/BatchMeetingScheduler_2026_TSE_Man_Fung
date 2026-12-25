@@ -74,6 +74,7 @@ function fcfs_load_submissions(string $examId, string $roundId): array
          FROM project_group g
          WHERE g.exam_id = ?
            AND NOT EXISTS (SELECT 1 FROM assignment a WHERE a.group_id = g.group_id)
+         ORDER BY g.group_id
          FOR UPDATE',
         [$examId]
     );
@@ -181,8 +182,9 @@ function fcfs_write_run(array $round, array $exam, ?string $actor, bool $close):
         }
         return ['ok' => false, 'mail' => [], 'message' => 'Later acceptance is not available yet.', 'assigned' => 0];
     }
+    $submissions = fcfs_load_submissions($examId, $roundId);
     $slotRows = db_all(
-        'SELECT timeslot_id, status FROM exam_timeslot WHERE exam_id = ? FOR UPDATE',
+        'SELECT timeslot_id, status FROM exam_timeslot WHERE exam_id = ? ORDER BY timeslot_id FOR UPDATE',
         [$examId]
     );
     $free = [];
@@ -191,7 +193,6 @@ function fcfs_write_run(array $round, array $exam, ?string $actor, bool $close):
             $free[] = (string) $slot['timeslot_id'];
         }
     }
-    $submissions = fcfs_load_submissions($examId, $roundId);
     $waiting = 0;
     foreach ($submissions as $submission) {
         if ($submission['choices'] === [] && str_starts_with((string) $submission['submitted_at'], '9999')) {
@@ -271,17 +272,28 @@ function fcfs_write_run(array $round, array $exam, ?string $actor, bool $close):
 
 function fcfs_execute(string $roundId, ?string $actor, bool $close): array
 {
-    $result = db_tx(static function () use ($roundId, $actor, $close): array {
-        $round = db_one('SELECT * FROM exam_round WHERE round_id = ? FOR UPDATE', [$roundId]);
-        if ($round === null) {
-            return ['ok' => false, 'mail' => [], 'message' => 'That round was not found.', 'assigned' => 0];
+    try {
+        $result = db_tx(static function () use ($roundId, $actor, $close): array {
+            $peek = db_one('SELECT exam_id FROM exam_round WHERE round_id = ?', [$roundId]);
+            if ($peek === null) {
+                return ['ok' => false, 'mail' => [], 'message' => 'That round was not found.', 'assigned' => 0];
+            }
+            $exam = lock_exam((string) $peek['exam_id']);
+            if ($exam === null) {
+                return ['ok' => false, 'mail' => [], 'message' => 'That exam is not available.', 'assigned' => 0];
+            }
+            $round = db_one('SELECT * FROM exam_round WHERE round_id = ? FOR UPDATE', [$roundId]);
+            if ($round === null) {
+                return ['ok' => false, 'mail' => [], 'message' => 'That round was not found.', 'assigned' => 0];
+            }
+            return fcfs_write_run($round, $exam, $actor, $close);
+        });
+    } catch (Throwable $error) {
+        if (db_is_conflict($error)) {
+            return ['ok' => false, 'mail' => [], 'message' => 'Someone else just changed this round. Reload and try again.', 'assigned' => 0];
         }
-        $exam = db_one('SELECT * FROM exam WHERE exam_id = ? FOR UPDATE', [$round['exam_id']]);
-        if ($exam === null) {
-            return ['ok' => false, 'mail' => [], 'message' => 'That exam is not available.', 'assigned' => 0];
-        }
-        return fcfs_write_run($round, $exam, $actor, $close);
-    });
+        throw $error;
+    }
     if (!empty($result['mail']) && function_exists('notify_result_batch')) {
         $sent = notify_result_batch($result['mail']);
         if (($sent['failed'] ?? 0) > 0) {

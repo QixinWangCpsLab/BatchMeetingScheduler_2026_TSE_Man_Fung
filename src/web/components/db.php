@@ -91,3 +91,15 @@ function db_tx(callable $work): mixed
         throw $e;
     }
 }
+
+function lock_exam(string $examId): ?array
+{
+    // Inside the current transaction, take this row before any other row of the same exam.
+    return db_one('SELECT * FROM exam WHERE exam_id = ? FOR UPDATE', [$examId]);
+}
+
+function db_is_conflict(Throwable $error): bool
+{
+    $text = $error->getMessage();
+    return str_contains($text, 'Deadlock') || str_contains($text, 'Lock wait timeout');
+}

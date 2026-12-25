@@ -198,7 +198,7 @@ try {
     }
     render_admin($admin, [
         'title' => 'Rounds',
-        'subtitle' => 'Open a round, close it, or run the lists now.',
+        'subtitle' => 'Open a round so students can choose times. Close it to assign those times.',
         'nav' => 'exams',
         'exam' => $exam,
         'exam_nav' => 'rounds',

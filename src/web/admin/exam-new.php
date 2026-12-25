@@ -155,6 +155,9 @@ try {
                 }
                 $result = commit_import($examId, (string) $admin['username'], $preview);
                 clear_import_preview($examId);
+                if (empty($result['ok'])) {
+                    respond(['ok' => false, 'message' => (string) ($result['message'] ?? 'The students were not imported.'), 'redirect' => wizard_url($examId, 4)]);
+                }
                 $message = 'Imported ' . $result['imported'] . ' students.';
                 if ($result['skipped'] > 0) {
                     $message .= ' ' . $result['skipped'] . ' rows were skipped.';
@@ -170,6 +173,9 @@ try {
             }
             $result = commit_import($examId, (string) $admin['username'], $preview);
             clear_import_preview($examId);
+            if (empty($result['ok'])) {
+                respond(['ok' => false, 'message' => (string) ($result['message'] ?? 'The students were not imported.'), 'redirect' => wizard_url($examId, 4)]);
+            }
             $message = 'Imported ' . $result['imported'] . ' students.';
             if ($result['skipped'] > 0) {
                 $message .= ' ' . $result['skipped'] . ' rows were skipped.';
@@ -587,7 +593,7 @@ try {
         $body .= textarea_field('email_message', 'Message to students', (string) ($exam['email_message'] ?? ''), ['rows' => 4, 'help' => 'Added to every entry email. Leave this blank to send only the entry code.']);
         $body .= '<div class="form-check"><input class="form-check-input" type="checkbox" name="send_now" id="send_now" value="1"' . ($mailReady ? '' : ' disabled') . '><label class="form-check-label" for="send_now">Send each student their entry code now</label></div>';
         if (!$mailReady) {
-            $body .= '<p class="form-text">Email is not configured. Finish without sending, then download the spreadsheet.</p>';
+            $body .= '<p class="form-text">Email is not configured. Finish without sending.</p>';
         }
         $body .= '<div class="form-check mb-3"><input class="form-check-input" type="checkbox" name="open_now" id="open_now" value="1"><label class="form-check-label" for="open_now">Open round 1 now</label></div>';
         $body .= '<div class="d-flex gap-2"><a class="btn btn-outline-secondary" href="' . e(app_url(wizard_url($examId, 4))) . '">Back</a><button class="btn btn-poly" type="submit">Finish</button></div></form>';

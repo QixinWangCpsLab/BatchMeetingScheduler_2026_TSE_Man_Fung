@@ -44,6 +44,10 @@ function student_save_times(array $student, mixed $rawChoices): array
 
     try {
         return db_tx(static function () use ($examId, $studentId, $ids, $now): array {
+            $exam = db_one('SELECT * FROM exam WHERE exam_id = ? FOR UPDATE', [$examId]);
+            if ($exam === null) {
+                return ['ok' => false, 'message' => student_not_on_exam_line()];
+            }
             $membership = db_one(
                 'SELECT group_id FROM group_member WHERE student_id = ? AND exam_id = ?',
                 [$studentId, $examId]
@@ -58,15 +62,14 @@ function student_save_times(array $student, mixed $rawChoices): array
                 [$groupId, $studentId, $examId]
             );
             $account = db_one(
-                'SELECT display_name, is_active FROM student_account WHERE student_id = ? AND exam_id = ?',
+                'SELECT display_name, is_active FROM student_account WHERE student_id = ? AND exam_id = ? FOR UPDATE',
                 [$studentId, $examId]
             );
             if ($group === null || $still === null || $account === null || (int) $account['is_active'] !== 1) {
                 return ['ok' => false, 'message' => student_not_on_exam_line()];
             }
             $count = (int) db_value('SELECT COUNT(*) FROM group_member WHERE group_id = ?', [$groupId]);
-            $exam = db_one('SELECT * FROM exam WHERE exam_id = ? FOR UPDATE', [$examId]);
-            if ($exam === null || $exam['status'] === 'draft') {
+            if ($exam['status'] === 'draft') {
                 return ['ok' => false, 'message' => student_draft_line()];
             }
             if ($exam['status'] === 'completed') {
@@ -106,7 +109,7 @@ function student_save_times(array $student, mixed $rawChoices): array
             }
             $placeholders = implode(', ', array_fill(0, count($ids), '?'));
             $slots = db_all(
-                'SELECT timeslot_id, exam_id, status FROM exam_timeslot WHERE timeslot_id IN (' . $placeholders . ') FOR UPDATE',
+                'SELECT timeslot_id, exam_id, status FROM exam_timeslot WHERE timeslot_id IN (' . $placeholders . ') ORDER BY timeslot_id FOR UPDATE',
                 $ids
             );
             $byId = [];
@@ -185,6 +188,9 @@ function student_save_times(array $student, mixed $rawChoices): array
         $text = $e->getMessage();
         if (str_contains($text, 'uq_submission_slot') || str_contains($text, 'uq_submission_priority')) {
             return ['ok' => false, 'message' => student_once_line()];
+        }
+        if (db_is_conflict($e)) {
+            return ['ok' => false, 'message' => 'Someone else just saved these times. Reload and try again.'];
         }
         throw $e;
     }

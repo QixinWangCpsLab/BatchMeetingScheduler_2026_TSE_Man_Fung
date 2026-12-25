@@ -79,8 +79,8 @@ try {
     $body .= count_strip([
         ['count' => $groupCount, 'label' => 'Groups', 'href' => app_url('admin/exam-groups.php?exam=' . rawurlencode($examId))],
         ['count' => $assigned, 'label' => 'Assigned', 'href' => app_url('admin/exam-assignments.php?exam=' . rawurlencode($examId))],
-        ['count' => $available, 'label' => 'Chairs still available', 'href' => app_url('admin/exam-timeslots.php?exam=' . rawurlencode($examId) . '&filter=empty')],
-        ['count' => $failed, 'label' => 'Failed entry emails', 'href' => app_url('admin/exam-deliveries.php?exam=' . rawurlencode($examId) . '&filter=failed')],
+        ['count' => $available, 'label' => 'Times still free', 'href' => app_url('admin/exam-timeslots.php?exam=' . rawurlencode($examId) . '&filter=empty')],
+        ['count' => $failed, 'label' => 'Entry emails that failed', 'href' => app_url('admin/exam-deliveries.php?exam=' . rawurlencode($examId) . '&filter=failed')],
     ]);
     $body .= '<div class="dashboard-grid"><section class="panel"><h2 class="h5">This round</h2>';
     if ($round === null) {
@@ -88,9 +88,15 @@ try {
     } else {
         $body .= '<p>Round ' . e((string) $round['round_index']) . ' ' . round_badge((string) $round['status']) . '</p>';
         $body .= '<p>Opens ' . e(hk_full((string) $round['start_at'])) . '. Deadline ' . e(hk_full((string) $round['deadline'])) . '.</p>';
-        $body .= '<p>' . e((string) $submitted) . ' groups have a latest choice. ' . e((string) max(0, $groupCount - $submitted)) . ' have not.</p>';
+        $body .= '<p>' . e((string) $submitted) . ' groups have saved their times. ' . e((string) max(0, $groupCount - $submitted)) . ' have not.</p>';
+        $waitingGroups = max(0, $groupCount - $assigned);
+        if ($waitingGroups > 0) {
+            $body .= '<p><a href="' . e(app_url('admin/exam-assignments.php?exam=' . rawurlencode($examId))) . '">'
+                . e((string) $waitingGroups) . ($waitingGroups === 1 ? ' group does not have a time yet.' : ' groups do not have a time yet.')
+                . '</a></p>';
+        }
     }
-    $body .= '<a class="btn btn-outline-secondary" href="' . e(app_url('admin/exam-rounds.php?exam=' . rawurlencode($examId))) . '">Open rounds</a></section>';
+    $body .= '<a class="btn btn-outline-secondary" href="' . e(app_url('admin/exam-rounds.php?exam=' . rawurlencode($examId))) . '">View rounds</a></section>';
     $activity = db_all(
         'SELECT a.event_at, a.detail, e.title, u.display_name AS actor_name
          FROM audit_event a
@@ -116,14 +122,14 @@ try {
         $others = db_all('SELECT round_index FROM exam_round WHERE exam_id = ? AND status = "open" AND round_id <> ?', [$examId, $round['round_id']]);
         $body .= modal_start('open-round', 'Open Round ' . $round['round_index'], 'open_round', ['exam_id' => $examId, 'round_id' => $round['round_id']]);
         if ($others !== []) {
-            $body .= '<p>Round ' . e((string) $others[0]['round_index']) . ' is still open. Its lists will be assigned and it will close before Round ' . e((string) $round['round_index']) . ' opens.</p>';
+            $body .= '<p>Round ' . e((string) $others[0]['round_index']) . ' is still open. Its saved times will be assigned and it will close before Round ' . e((string) $round['round_index']) . ' opens.</p>';
         } else {
-            $body .= '<p>Students can submit preferences while this round is open.</p>';
+            $body .= '<p>Students can choose times while this round is open.</p>';
         }
         $body .= modal_end('Open Round ' . $round['round_index']);
         if ($openRound !== null) {
             $body .= modal_start('close-round', 'Close Round ' . $openRound['round_index'], 'close_round', ['exam_id' => $examId, 'round_id' => $openRound['round_id']]);
-            $body .= '<p>Closing this round assigns time slots from the lists that were submitted, earliest list first. Groups that already have a time slot stay where they are.</p>';
+            $body .= '<p>Closing this round assigns times from the choices students saved, earliest choice first. Groups that already have a time stay where they are.</p>';
             $body .= modal_end('Close Round ' . $openRound['round_index']);
         }
     }

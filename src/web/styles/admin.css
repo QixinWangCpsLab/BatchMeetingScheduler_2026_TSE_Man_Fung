@@ -893,7 +893,7 @@ button.chair:hover {
 .tone-completed,
 .tone-round-matched,
 .tone-source-sealed,
-.tone-delivery-downloaded {
+.tone-delivery-resent {
     background: #e7f1ff;
     color: #0d47a1;
 }

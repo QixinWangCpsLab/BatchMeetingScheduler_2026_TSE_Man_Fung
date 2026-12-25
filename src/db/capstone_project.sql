@@ -165,14 +165,14 @@ CREATE TABLE `assignment` (
 
 CREATE TABLE `credential_delivery` (
   `delivery_id` CHAR(36) PRIMARY KEY COMMENT 'UUID v7',
-  `email_type` ENUM ('entry', 'result', 'time_change', 'admin_account') NOT NULL COMMENT 'Which message was sent. Only entry with sent or downloaded counts as the entry code already sent.',
+  `email_type` ENUM ('entry', 'result', 'time_change', 'admin_account') NOT NULL COMMENT 'Which message was sent. Only entry with sent counts as the entry code already sent.',
   `student_id` VARCHAR(32) NULL COMMENT 'Student receiving the email. Null for admin_account.',
   `exam_id` CHAR(36) NULL COMMENT 'Exam of the student email. Null for admin_account.',
   `recipient_admin_username` VARCHAR(64) NULL COMMENT 'Admin account that receives an admin_account email. Null for student emails.',
-  `requested_by_admin_username` VARCHAR(64) NULL COMMENT 'Admin who requested the send or download. Null only for a result email sent by the system. For admin_account this is the professor who created the account.',
-  `status` ENUM ('pending', 'sent', 'failed', 'downloaded') NOT NULL DEFAULT 'pending' COMMENT 'Delivery or download result.',
+  `requested_by_admin_username` VARCHAR(64) NULL COMMENT 'Admin who requested the send. Null only for a result email sent by the system. For admin_account this is the professor who created the account.',
+  `status` ENUM ('pending', 'sent', 'failed', 'resent') NOT NULL DEFAULT 'pending' COMMENT 'Delivery result. resent means a failed row was resent and no longer offers Resend.',
   `requested_at` DATETIME NOT NULL DEFAULT (CURRENT_TIMESTAMP) COMMENT 'Timestamp when delivery was requested.',
-  `completed_at` DATETIME COMMENT 'Timestamp when delivery, failure handling, or download completed.',
+  `completed_at` DATETIME COMMENT 'Timestamp when delivery or failure handling completed.',
   `error_message` VARCHAR(1024) COMMENT 'Delivery failure reason; NULL when successful.',
   CONSTRAINT `chk_delivery_time` CHECK (completed_at IS NULL OR completed_at >= requested_at),
   CONSTRAINT `chk_delivery_party` CHECK (
@@ -275,7 +275,7 @@ ALTER TABLE `exam_timeslot` COMMENT = 'Bookable timeslot for one exam. Several t
 
 ALTER TABLE `assignment` COMMENT = 'One project group on one timeslot. Late-accept FCFS inserts this row when the round is run. A manual assign, move, or swap updates it. A timeslot row has at most one assignment; another timeslot at the same clock time is a separate seat.';
 
-ALTER TABLE `credential_delivery` COMMENT = 'One send or download of a student email or a new admin password. Entry, result, time change, and admin account are different email_type values.';
+ALTER TABLE `credential_delivery` COMMENT = 'One send of a student email or a new admin password. Entry, result, time change, and admin account are different email_type values.';
 
 ALTER TABLE `audit_event` COMMENT = 'Log of all administrative and matching events.';
 
@@ -327,13 +327,16 @@ ALTER TABLE `assignment` ADD CONSTRAINT `fk_assignment_run` FOREIGN KEY (`run_id
 
 ALTER TABLE `assignment` ADD CONSTRAINT `fk_assignment_admin` FOREIGN KEY (`assigned_by_admin_username`) REFERENCES `admin_user` (`username`) ON DELETE SET NULL ON UPDATE CASCADE;
 
-ALTER TABLE `credential_delivery` ADD CONSTRAINT `fk_delivery_student_exam` FOREIGN KEY (`student_id`, `exam_id`) REFERENCES `student_account` (`student_id`, `exam_id`) ON DELETE RESTRICT ON UPDATE CASCADE;
+-- MariaDB 11.4 rejects ON UPDATE CASCADE on a column that a CHECK already uses
+-- (ERROR 1901 on chk_delivery_party / chk_delivery_requester). These keys are
+-- UUIDs and usernames, which this app does not rename.
+ALTER TABLE `credential_delivery` ADD CONSTRAINT `fk_delivery_student_exam` FOREIGN KEY (`student_id`, `exam_id`) REFERENCES `student_account` (`student_id`, `exam_id`) ON DELETE RESTRICT ON UPDATE RESTRICT;
 
-ALTER TABLE `credential_delivery` ADD CONSTRAINT `fk_delivery_exam` FOREIGN KEY (`exam_id`) REFERENCES `exam` (`exam_id`) ON DELETE CASCADE ON UPDATE CASCADE;
+ALTER TABLE `credential_delivery` ADD CONSTRAINT `fk_delivery_exam` FOREIGN KEY (`exam_id`) REFERENCES `exam` (`exam_id`) ON DELETE CASCADE ON UPDATE RESTRICT;
 
-ALTER TABLE `credential_delivery` ADD CONSTRAINT `fk_delivery_admin` FOREIGN KEY (`requested_by_admin_username`) REFERENCES `admin_user` (`username`) ON DELETE RESTRICT ON UPDATE CASCADE;
+ALTER TABLE `credential_delivery` ADD CONSTRAINT `fk_delivery_admin` FOREIGN KEY (`requested_by_admin_username`) REFERENCES `admin_user` (`username`) ON DELETE RESTRICT ON UPDATE RESTRICT;
 
-ALTER TABLE `credential_delivery` ADD CONSTRAINT `fk_delivery_recipient` FOREIGN KEY (`recipient_admin_username`) REFERENCES `admin_user` (`username`) ON DELETE RESTRICT ON UPDATE CASCADE;
+ALTER TABLE `credential_delivery` ADD CONSTRAINT `fk_delivery_recipient` FOREIGN KEY (`recipient_admin_username`) REFERENCES `admin_user` (`username`) ON DELETE RESTRICT ON UPDATE RESTRICT;
 
 ALTER TABLE `audit_event` ADD CONSTRAINT `fk_audit_exam` FOREIGN KEY (`exam_id`) REFERENCES `exam` (`exam_id`) ON DELETE CASCADE ON UPDATE CASCADE;
 

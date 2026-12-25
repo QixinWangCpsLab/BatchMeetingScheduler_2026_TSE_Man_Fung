@@ -17,7 +17,7 @@ function students_without_delivery(string $examId): array
                 WHERE d.exam_id = s.exam_id
                   AND d.student_id = s.student_id
                   AND d.email_type = "entry"
-                  AND d.status IN ("sent", "downloaded")
+                  AND d.status = "sent"
            )
          ORDER BY s.display_name ASC, s.student_id ASC',
         [$examId]
@@ -29,7 +29,7 @@ function student_has_delivery(string $examId, string $studentId): bool
     return (int) db_value(
         'SELECT COUNT(*) FROM credential_delivery
          WHERE exam_id = ? AND student_id = ? AND email_type = "entry"
-           AND status IN ("sent", "downloaded", "failed", "pending")',
+           AND status IN ("sent", "resent", "failed", "pending")',
         [$examId, $studentId]
     ) > 0;
 }
@@ -37,7 +37,7 @@ function student_has_delivery(string $examId, string $studentId): bool
 function issue_email_credential(array $exam, array $student, string $adminUsername, bool $again): array
 {
     if (!mail_is_configured()) {
-        return ['ok' => false, 'message' => 'Email is not configured. Download the spreadsheet instead.'];
+        return ['ok' => false, 'message' => 'Email is not configured.'];
     }
     $password = generate_student_password();
     $hash = password_hash($password, PASSWORD_DEFAULT);
@@ -64,7 +64,7 @@ function issue_email_credential(array $exam, array $student, string $adminUserna
             ($again ? 'Sent a new entry password to ' : 'Sent an entry code to ')
                 . $student['display_name'] . ' (' . $student['student_id'] . ').'
         );
-        return ['ok' => true, 'status' => 'sent'];
+        return ['ok' => true, 'status' => 'sent', 'attempted' => true];
     }
     complete_delivery($deliveryId, $error);
     audit_write(
@@ -75,7 +75,7 @@ function issue_email_credential(array $exam, array $student, string $adminUserna
         $again ? 'credential_resent' : 'credential_sent',
         'Could not email ' . $student['display_name'] . ' (' . $student['student_id'] . ').'
     );
-    return ['ok' => false, 'status' => 'failed', 'message' => 'The email could not be sent.'];
+    return ['ok' => false, 'status' => 'failed', 'message' => 'The email could not be sent.', 'attempted' => true];
 }
 
 function send_entry_batch(array $exam, array $students, string $adminUsername, bool $again): array
@@ -89,7 +89,7 @@ function send_entry_batch(array $exam, array $students, string $adminUsername, b
         } else {
             $failed++;
             if (!mail_is_configured()) {
-                return ['ok' => false, 'sent' => $sent, 'failed' => $failed, 'message' => 'Email is not configured. Download the spreadsheet instead.'];
+                return ['ok' => false, 'sent' => $sent, 'failed' => $failed, 'message' => 'Email is not configured.'];
             }
         }
     }

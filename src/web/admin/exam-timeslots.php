@@ -305,7 +305,7 @@ try {
     }
     render_admin($admin, [
         'title' => 'Timeslots',
-        'subtitle' => 'Each session is its own time slot, even when the clock time is the same.',
+        'subtitle' => 'These are the times students can choose. Two sessions can use the same clock time.',
         'nav' => 'exams',
         'exam' => $exam,
         'exam_nav' => 'timeslots',

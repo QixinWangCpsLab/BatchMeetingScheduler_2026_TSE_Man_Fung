@@ -171,7 +171,7 @@ function mode_sentence(string $mode): string
 {
     return $mode === 'sealed'
         ? 'Later acceptance is not available yet. Lists can be stored, and no time slots are assigned from them.'
-        : 'Groups submit a list. Time slots are assigned when the round closes, earliest list first.';
+        : 'Students choose times. Those times are assigned when the round closes, earliest choice first.';
 }
 
 function chair_warning_html(string $examId): string
@@ -229,7 +229,7 @@ function delivery_label(string $status): string
         'pending' => 'Sending',
         'sent' => 'Sent',
         'failed' => 'Failed',
-        'downloaded' => 'Downloaded',
+        'resent' => 'Resent',
         default => $status,
     };
 }
