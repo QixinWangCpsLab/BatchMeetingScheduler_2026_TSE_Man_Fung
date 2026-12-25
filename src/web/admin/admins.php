@@ -77,7 +77,7 @@ try {
             } elseif (db_one('SELECT username FROM admin_user WHERE email = ?', [$email])) {
                 $errors['email'] = 'That email is already used.';
             }
-            if (!in_array($role, ['ta', 'teacher', 'prof'], true)) {
+            if (!in_array($role, ['ta', 'prof'], true)) {
                 $errors['role'] = 'Choose a role.';
             }
             if (!password_rule_ok($password)) {
@@ -122,7 +122,7 @@ try {
             } elseif (db_one('SELECT username FROM admin_user WHERE email = ? AND username <> ?', [$email, $username])) {
                 $errors['email'] = 'That email is already used.';
             }
-            if (!in_array($role, ['ta', 'teacher', 'prof'], true)) {
+            if (!in_array($role, ['ta', 'prof'], true)) {
                 $errors['role'] = 'Choose a role.';
             }
             if ($username === (string) $admin['username'] && $role !== (string) $admin['role']) {
@@ -204,7 +204,7 @@ try {
     $body .= text_field('display_name', 'Name', '', ['required' => true]);
     $body .= text_field('username', 'Username', '', ['required' => true, 'help' => username_rule_message()]);
     $body .= text_field('email', 'Email', '', ['type' => 'email', 'required' => true]);
-    $body .= select_field('role', 'Role', 'teacher', ['ta' => 'TA', 'teacher' => 'Teacher', 'prof' => 'Professor']);
+    $body .= select_field('role', 'Role', 'ta', ['ta' => 'TA', 'prof' => 'Professor']);
     $body .= password_field('temporary_password', 'Temporary password', ['help' => password_rule_message()]);
     $body .= modal_end('Create admin');
 
@@ -213,7 +213,7 @@ try {
     $body .= text_field('display_name', 'Name', '', ['id' => 'edit-name', 'required' => true]);
     $body .= text_field('username_display', 'Username', '', ['id' => 'edit-username-display', 'disabled' => true, 'help' => 'The login name cannot change.']);
     $body .= text_field('email', 'Email', '', ['id' => 'edit-email', 'type' => 'email', 'required' => true]);
-    $body .= select_field('role', 'Role', 'teacher', ['ta' => 'TA', 'teacher' => 'Teacher', 'prof' => 'Professor'], ['id' => 'edit-role']);
+    $body .= select_field('role', 'Role', 'ta', ['ta' => 'TA', 'prof' => 'Professor'], ['id' => 'edit-role']);
     $body .= '<p class="form-text" id="edit-role-help" hidden>A professor cannot change their own role.</p>';
     $body .= modal_end('Save admin');
 

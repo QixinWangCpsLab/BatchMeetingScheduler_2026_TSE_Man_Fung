@@ -66,7 +66,7 @@ try {
     if (!empty($admin['created_by_admin_username'])) {
         $creator = db_one('SELECT display_name FROM admin_user WHERE username = ?', [$admin['created_by_admin_username']]);
     }
-    $roleHelp = 'Ask a professor to change a role. A professor cannot change their own role to TA or Teacher.';
+    $roleHelp = 'Ask a professor to change a role. A professor cannot change their own role to TA.';
     $body = '<div class="row g-4"><div class="col-lg-7"><section class="panel">';
     $body .= '<form class="js-form" method="post" action="' . e(request_path()) . '">';
     $body .= csrf_input();

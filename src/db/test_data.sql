@@ -6,9 +6,9 @@
 --
 -- Login as Teacher. Every demo password is Test1234.
 --   prof.demo      Alice. Professor. Sees all three exams.
---   teacher.demo   Bob. Teacher. Created COMP4431 and can open COMP4432.
+--   teacher.demo   Bob. TA. Created COMP4431 and can open COMP4432.
 --   ta.demo        Carol. TA. Created the COMP4433 draft.
---   old.demo       Dave. Disabled teacher. Sign-in is rejected.
+--   old.demo       Dave. Disabled TA. Sign-in is rejected.
 --
 -- Login as Student. The same password.
 --   22000001d Eve is in both COMP4431 and COMP4432, so sign-in asks which exam.
@@ -175,9 +175,9 @@ INSERT INTO admin_user
     (username, email, password_hash, display_name, role, is_active, created_at, last_login_at, updated_at, created_by_admin_username)
 VALUES
     ('prof.demo', 'prof.demo@example.com', @demo_hash, 'Alice', 'prof', 1, @imported_at, DATE_SUB(@now, INTERVAL 1 DAY), @now, NULL),
-    ('teacher.demo', 'teacher.demo@example.com', @demo_hash, 'Bob', 'teacher', 1, @imported_at, DATE_SUB(@now, INTERVAL 2 DAY), @now, 'prof.demo'),
+    ('teacher.demo', 'teacher.demo@example.com', @demo_hash, 'Bob', 'ta', 1, @imported_at, DATE_SUB(@now, INTERVAL 2 DAY), @now, 'prof.demo'),
     ('ta.demo', 'ta.demo@example.com', @demo_hash, 'Carol', 'ta', 1, @imported_at, NULL, @now, 'prof.demo'),
-    ('old.demo', 'old.demo@example.com', @demo_hash, 'Dave', 'teacher', 0, @imported_at, NULL, @now, 'prof.demo');
+    ('old.demo', 'old.demo@example.com', @demo_hash, 'Dave', 'ta', 0, @imported_at, NULL, @now, 'prof.demo');
 
 INSERT INTO exam
     (exam_id, exam_code, title, subject, slot_length_min, preference_limit, acceptance_mode, status, created_by_admin_username, updated_at)

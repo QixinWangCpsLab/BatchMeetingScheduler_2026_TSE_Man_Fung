@@ -119,7 +119,6 @@ function role_label(string $role): string
 {
     return match ($role) {
         'ta' => 'TA',
-        'teacher' => 'Teacher',
         'prof' => 'Professor',
         default => $role,
     };

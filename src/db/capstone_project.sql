@@ -41,7 +41,7 @@ CREATE TABLE `admin_user` (
   `email` VARCHAR(248) UNIQUE NOT NULL COMMENT 'Admin email address used for password reset and notifications.',
   `password_hash` VARCHAR(248) NOT NULL,
   `display_name` VARCHAR(248) NOT NULL COMMENT 'Name displayed in the administration dashboard.',
-  `role` ENUM ('ta', 'teacher', 'prof') NOT NULL DEFAULT 'teacher' COMMENT 'Admin role: TA, teacher, or professor.',
+  `role` ENUM ('ta', 'prof') NOT NULL DEFAULT 'ta' COMMENT 'Admin role: TA or professor.',
   `is_active` TINYINT NOT NULL DEFAULT 1 COMMENT '1 means the account is active; 0 means it is disabled.',
   `created_at` DATETIME NOT NULL DEFAULT (CURRENT_TIMESTAMP) COMMENT 'Timestamp when the admin account was created.',
   `last_login_at` DATETIME COMMENT 'Timestamp of the most recent successful login.',

@@ -963,7 +963,7 @@
         if (!form || !input || !box) {
             return;
         }
-        const roles = { ta: "TA", teacher: "Teacher", prof: "Professor" };
+        const roles = { ta: "TA", prof: "Professor" };
         const boot = options || {};
         let timer = 0;
         let rows = [];
