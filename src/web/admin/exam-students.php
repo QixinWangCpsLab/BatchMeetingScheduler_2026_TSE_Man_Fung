@@ -104,6 +104,9 @@ try {
     if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
         require_post_csrf();
         $action = (string) ($_POST['action'] ?? '');
+        if ($action === 'export_roster') {
+            send_roster_export($exam, (string) $admin['username'], $back);
+        }
         if ($action === 'download') {
             $result = download_credentials($exam, (string) $admin['username']);
             if (!$result['ok']) {
@@ -188,7 +191,7 @@ try {
     if (!$mailReady) {
         $body .= '<div class="alert alert-warning" role="status">Email is not configured. Download the spreadsheet instead.</div>';
     }
-    $body .= '<p>Accounts on this page belong to this exam only. The same student ID can exist in another exam.</p>';
+    $body .= '<p>Accounts on this page belong to this exam only. The same student ID can exist in another exam. Export roster lists every student, group, and time slot. Import that file into a later exam. Passwords stay as they are.</p>';
     $body .= filter_bar('Students', [
         'all' => 'All',
         'never' => 'Has not signed in',
@@ -291,6 +294,7 @@ try {
     if (!$completed) {
         $actions .= '<button class="btn btn-outline-secondary" type="button" data-bs-toggle="collapse" data-bs-target="#import-panel">Import more students</button>';
     }
+    $actions .= roster_export_form($examId);
     $actions .= '<button class="btn btn-poly" type="button" data-bs-toggle="modal" data-bs-target="#download-modal">Download credentials</button>';
     render_admin($admin, [
         'title' => 'Students',

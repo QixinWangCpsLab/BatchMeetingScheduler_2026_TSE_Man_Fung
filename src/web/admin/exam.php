@@ -11,6 +11,9 @@ try {
     if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
         require_post_csrf();
         $action = (string) ($_POST['action'] ?? '');
+        if ($action === 'export_roster') {
+            send_roster_export($exam, (string) $admin['username'], exam_href('exam.php', $examId));
+        }
         $result = ['ok' => false, 'message' => 'That action is not available.'];
         if ($action === 'open_round') {
             $result = open_round_action($admin, post_str('round_id'));
@@ -41,7 +44,7 @@ try {
     $acceptRound = sealed_accept_round($examId);
     $showAccept = $exam['status'] === 'active' && $exam['acceptance_mode'] === 'sealed' && $acceptRound !== null && $waiting > 0;
 
-    $actions = '';
+    $actions = roster_export_form($examId);
     if ($exam['status'] === 'draft') {
         $actions .= '<a class="btn btn-poly" href="' . e(app_url(continue_setup_href($examId))) . '">Continue setup</a>';
         if ($round !== null && in_array($round['status'], ['pending', 'open'], true)) {
