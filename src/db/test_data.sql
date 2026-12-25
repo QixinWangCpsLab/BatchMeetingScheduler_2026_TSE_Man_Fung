@@ -174,10 +174,10 @@ WHERE username IN ('prof.demo', 'teacher.demo', 'ta.demo', 'old.demo');
 INSERT INTO admin_user
     (username, email, password_hash, display_name, role, is_active, created_at, last_login_at, updated_at, created_by_admin_username)
 VALUES
-    ('prof.demo', 'prof.demo@example.com', @demo_hash, 'Alice', 'prof', 1, @imported_at, DATE_SUB(@now, INTERVAL 1 DAY), @now, NULL),
-    ('teacher.demo', 'teacher.demo@example.com', @demo_hash, 'Bob', 'ta', 1, @imported_at, DATE_SUB(@now, INTERVAL 2 DAY), @now, 'prof.demo'),
-    ('ta.demo', 'ta.demo@example.com', @demo_hash, 'Carol', 'ta', 1, @imported_at, NULL, @now, 'prof.demo'),
-    ('old.demo', 'old.demo@example.com', @demo_hash, 'Dave', 'ta', 0, @imported_at, NULL, @now, 'prof.demo');
+    ('prof.demo', 'andy0917.tse.connect.polyu.hk+prof.demo@gmail.com', @demo_hash, 'Alice', 'prof', 1, @imported_at, DATE_SUB(@now, INTERVAL 1 DAY), @now, NULL),
+    ('teacher.demo', 'andy0917.tse.connect.polyu.hk+teacher.demo@gmail.com', @demo_hash, 'Bob', 'ta', 1, @imported_at, DATE_SUB(@now, INTERVAL 2 DAY), @now, 'prof.demo'),
+    ('ta.demo', 'andy0917.tse.connect.polyu.hk+ta.demo@gmail.com', @demo_hash, 'Carol', 'ta', 1, @imported_at, NULL, @now, 'prof.demo'),
+    ('old.demo', 'andy0917.tse.connect.polyu.hk+old.demo@gmail.com', @demo_hash, 'Dave', 'ta', 0, @imported_at, NULL, @now, 'prof.demo');
 
 INSERT INTO exam
     (exam_id, exam_code, title, subject, slot_length_min, preference_limit, acceptance_mode, status, created_by_admin_username, updated_at)
@@ -217,21 +217,21 @@ INSERT INTO exam_timeslot (timeslot_id, exam_id, start_at, end_at, status) VALUE
 INSERT INTO student_account
     (student_id, exam_id, display_name, email, password_hash, is_active, last_login_at, created_at, updated_at, created_by_admin_username)
 VALUES
-    ('22000001d', @exam_fcfs, 'Eve', '22000001d@example.com', @demo_hash, 1, @sub_new, @imported_at, @now, 'teacher.demo'),
-    ('22000002d', @exam_fcfs, 'Frank', '22000002d@example.com', @demo_hash, 1, @sub_old, @imported_at, @now, 'teacher.demo'),
-    ('22000003d', @exam_fcfs, 'Grace', '22000003d@example.com', @demo_hash, 1, NULL, @imported_at, @now, 'teacher.demo'),
-    ('22000004d', @exam_fcfs, 'Heidi', '22000004d@example.com', @demo_hash, 1, NULL, @imported_at, @now, 'teacher.demo'),
-    ('22000005d', @exam_fcfs, 'Ivan', '22000005d@example.com', @demo_hash, 1, NULL, @imported_at, @now, 'teacher.demo'),
-    ('22000006d', @exam_fcfs, 'Judy', '22000006d@example.com', @demo_hash, 1, NULL, @imported_at, @now, 'teacher.demo'),
-    ('22000010d', @exam_fcfs, 'Karl', '22000010d@example.com', @demo_hash, 1, NULL, @imported_at, @now, 'teacher.demo'),
-    ('22000007d', @exam_fcfs, 'Leo', '22000007d@example.com', @demo_hash, 1, NULL, @imported_at, @now, 'teacher.demo'),
-    ('22000011d', @exam_fcfs, 'Mallory', '22000011d@example.com', @demo_hash, 0, NULL, @imported_at, @now, 'teacher.demo'),
-    ('22000001d', @exam_sealed, 'Eve', '22000001d@example.com', @demo_hash, 1, @sub_new, @sealed_start, @now, 'prof.demo'),
-    ('23000001d', @exam_sealed, 'Nina', '23000001d@example.com', @demo_hash, 1, NULL, @sealed_start, @now, 'prof.demo'),
-    ('23000002d', @exam_sealed, 'Oscar', '23000002d@example.com', @demo_hash, 1, NULL, @sealed_start, @now, 'prof.demo'),
-    ('23000004d', @exam_sealed, 'Peggy', '23000004d@example.com', @demo_hash, 1, NULL, @sealed_start, @now, 'prof.demo'),
-    ('23000005d', @exam_sealed, 'Quinn', '23000005d@example.com', @demo_hash, 1, NULL, @sealed_start, @now, 'prof.demo'),
-    ('23000003d', @exam_sealed, 'Ruby', '23000003d@example.com', @demo_hash, 1, NULL, @sealed_start, @now, 'prof.demo');
+    ('22000001d', @exam_fcfs, 'Eve', 'andy0917.tse.connect.polyu.hk+22000001d@gmail.com', @demo_hash, 1, @sub_new, @imported_at, @now, 'teacher.demo'),
+    ('22000002d', @exam_fcfs, 'Frank', 'andy0917.tse.connect.polyu.hk+22000002d@gmail.com', @demo_hash, 1, @sub_old, @imported_at, @now, 'teacher.demo'),
+    ('22000003d', @exam_fcfs, 'Grace', 'andy0917.tse.connect.polyu.hk+22000003d@gmail.com', @demo_hash, 1, NULL, @imported_at, @now, 'teacher.demo'),
+    ('22000004d', @exam_fcfs, 'Heidi', 'andy0917.tse.connect.polyu.hk+22000004d@gmail.com', @demo_hash, 1, NULL, @imported_at, @now, 'teacher.demo'),
+    ('22000005d', @exam_fcfs, 'Ivan', 'andy0917.tse.connect.polyu.hk+22000005d@gmail.com', @demo_hash, 1, NULL, @imported_at, @now, 'teacher.demo'),
+    ('22000006d', @exam_fcfs, 'Judy', 'andy0917.tse.connect.polyu.hk+22000006d@gmail.com', @demo_hash, 1, NULL, @imported_at, @now, 'teacher.demo'),
+    ('22000010d', @exam_fcfs, 'Karl', 'andy0917.tse.connect.polyu.hk+22000010d@gmail.com', @demo_hash, 1, NULL, @imported_at, @now, 'teacher.demo'),
+    ('22000007d', @exam_fcfs, 'Leo', 'andy0917.tse.connect.polyu.hk+22000007d@gmail.com', @demo_hash, 1, NULL, @imported_at, @now, 'teacher.demo'),
+    ('22000011d', @exam_fcfs, 'Mallory', 'andy0917.tse.connect.polyu.hk+22000011d@gmail.com', @demo_hash, 0, NULL, @imported_at, @now, 'teacher.demo'),
+    ('22000001d', @exam_sealed, 'Eve', 'andy0917.tse.connect.polyu.hk+22000001d@gmail.com', @demo_hash, 1, @sub_new, @sealed_start, @now, 'prof.demo'),
+    ('23000001d', @exam_sealed, 'Nina', 'andy0917.tse.connect.polyu.hk+23000001d@gmail.com', @demo_hash, 1, NULL, @sealed_start, @now, 'prof.demo'),
+    ('23000002d', @exam_sealed, 'Oscar', 'andy0917.tse.connect.polyu.hk+23000002d@gmail.com', @demo_hash, 1, NULL, @sealed_start, @now, 'prof.demo'),
+    ('23000004d', @exam_sealed, 'Peggy', 'andy0917.tse.connect.polyu.hk+23000004d@gmail.com', @demo_hash, 1, NULL, @sealed_start, @now, 'prof.demo'),
+    ('23000005d', @exam_sealed, 'Quinn', 'andy0917.tse.connect.polyu.hk+23000005d@gmail.com', @demo_hash, 1, NULL, @sealed_start, @now, 'prof.demo'),
+    ('23000003d', @exam_sealed, 'Ruby', 'andy0917.tse.connect.polyu.hk+23000003d@gmail.com', @demo_hash, 1, NULL, @sealed_start, @now, 'prof.demo');
 
 INSERT INTO project_group (group_id, exam_id, display_name) VALUES
     ('01900001-0000-7000-8000-000000000301', @exam_fcfs, 'Group 1'),
