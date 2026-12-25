@@ -10,11 +10,7 @@ require_once __DIR__ . '/email-template.php';
 
 function mail_raw(string $name): string
 {
-    $value = getenv($name);
-    if (($value === false || $value === '') && isset($_SERVER[$name])) {
-        $value = $_SERVER[$name];
-    }
-    return (string) $value;
+    return env_var($name);
 }
 
 function mail_value(string $name): string

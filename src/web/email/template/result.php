@@ -1,0 +1,31 @@
+<?php
+declare(strict_types=1);
+
+namespace EmailTemplate\Result;
+
+if (realpath((string) ($_SERVER['SCRIPT_FILENAME'] ?? '')) === __FILE__) {
+    http_response_code(404);
+    exit;
+}
+
+require_once __DIR__ . '/frame.php';
+
+function get_email_plain(array $exam, string $studentName, string $groupName, string $when): string
+{
+    return $exam['title'] . "\n\n"
+        . $studentName . ",\n\n"
+        . $groupName . ' is assigned to ' . $when . ".\n\n"
+        . 'Open ' . \root_url() . " and sign in as Student to see this time.\n";
+}
+
+function get_email_html(array $exam, string $studentName, string $groupName, string $when): string
+{
+    $who = \e($studentName);
+    $group = \e($groupName);
+    $seat = \e($when);
+    $url = \e(\root_url());
+    $inner = '<p>' . $who . ',</p>'
+        . '<p>' . $group . ' is assigned to ' . $seat . '.</p>'
+        . '<p>Open <a href="' . $url . '">' . $url . '</a> and sign in as Student to see this time.</p>';
+    return \email_frame((string) ($exam['title'] ?? ''), $inner);
+}

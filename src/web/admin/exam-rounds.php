@@ -7,7 +7,7 @@ try {
     $admin = require_admin_page();
     $exam = require_exam($admin, (string) ($_GET['exam'] ?? $_POST['exam_id'] ?? ''));
     $examId = (string) $exam['exam_id'];
-    $acceptId = (string) ($_GET['accept'] ?? '');
+    $runId = (string) ($_GET['run'] ?? '');
 
     if (($_GET['ajax'] ?? '') === 'detail') {
         $round = db_one('SELECT r.*, u.display_name AS creator_name FROM exam_round r JOIN admin_user u ON u.username = r.created_by_admin_username WHERE r.round_id = ? AND r.exam_id = ?', [(string) ($_GET['id'] ?? ''), $examId]);
@@ -23,7 +23,7 @@ try {
         } else {
             $html .= '<table id="run-table" data-client-table data-ignore-filter="true"><thead><tr><th data-sortable="true">Started</th><th data-sortable="true">Finished</th><th data-sortable="true">Method</th><th data-sortable="true">Seed</th><th data-sortable="true">Assignments</th></tr></thead><tbody>';
             foreach ($runs as $run) {
-                $how = $run['algorithm'] === 'sealed' ? 'Accepted after deadline' : 'Accepted when submitted';
+                $how = $run['algorithm'] === 'sealed' ? 'Later acceptance' : 'Assigned when the round was run';
                 $html .= '<tr><td>' . e(hk_full((string) $run['started_at'])) . '</td><td>' . e($run['completed_at'] ? hk_full((string) $run['completed_at']) : '—') . '</td><td>' . e($how) . '</td><td>' . e($run['random_seed'] === null ? '—' : (string) $run['random_seed']) . '</td><td>' . e((string) $run['assignment_count']) . '</td></tr>';
             }
             $html .= '</tbody></table>';
@@ -53,6 +53,10 @@ try {
             $result = close_round_action($admin, post_str('round_id'));
         } elseif ($action === 'save_time') {
             $result = save_round_time($admin, post_str('round_id'), post_str('start_at'), post_str('deadline'));
+        } elseif ($action === 'remove_round') {
+            $result = remove_round_action($admin, post_str('round_id'));
+        } elseif ($action === 'run_now') {
+            $result = run_now_action($admin, post_str('round_id'));
         } elseif ($action === 'add_round') {
             $result = add_round_action($admin, $examId, post_str('start_at'), post_str('deadline'));
         } elseif ($action === 'accept') {
@@ -72,6 +76,7 @@ try {
     $rounds = db_all(
         'SELECT r.*, u.display_name AS creator_name,
             (SELECT COUNT(*) FROM preference_submission ps WHERE ps.round_id = r.round_id AND ps.status = "current") AS submitted_count,
+            (SELECT COUNT(*) FROM preference_submission ps WHERE ps.round_id = r.round_id) AS preference_count,
             (SELECT COUNT(*) FROM assignment a WHERE a.round_id = r.round_id) AS assigned_count
          FROM exam_round r
          JOIN admin_user u ON u.username = r.created_by_admin_username
@@ -79,40 +84,30 @@ try {
          ORDER BY r.round_index DESC',
         [$examId]
     );
-    $now = hk_now();
     $body = '';
     if ($exam['acceptance_mode'] === 'sealed') {
-        $pendingAccept = null;
-        foreach ($rounds as $round) {
-            $deadline = hk_parse((string) $round['deadline']);
-            if ($deadline !== null && $now < $deadline && in_array($round['status'], ['pending', 'open'], true)) {
-                $pendingAccept = $round;
-                break;
-            }
-        }
-        if ($pendingAccept !== null) {
-            $body .= '<p>Acceptance opens after ' . e(hk_full((string) $pendingAccept['deadline'])) . '.</p>';
-        }
+        $body .= '<div class="alert alert-warning" role="status">Later acceptance is not available yet. Lists are kept, and Run now does not assign time slots.</div>';
     }
     if ($rounds === []) {
         $body .= empty_state('This exam has no rounds yet.', 'Add round', '#add-round');
     } else {
         $body .= '<table id="round-table" data-client-table data-detail-url="' . e(request_path() . '?exam=' . rawurlencode($examId)) . '" data-sort-name="round" data-sort-order="desc"><thead><tr><th data-sortable="true">Round</th><th data-sortable="true">Opens</th><th data-sortable="true">Deadline</th><th>Status</th><th data-sortable="true">Submitted</th><th data-sortable="true">Assigned</th><th>Closed</th><th>Action</th></tr></thead><tbody>';
         foreach ($rounds as $round) {
-            $deadline = hk_parse((string) $round['deadline']);
-            $canAccept = $exam['acceptance_mode'] === 'sealed' && $deadline !== null && $now >= $deadline && $round['status'] !== 'matched';
+            $canEdit = $exam['status'] !== 'completed' && round_is_future($round) && (int) $round['preference_count'] === 0;
+            $canRun = $exam['status'] !== 'completed' && $exam['acceptance_mode'] === 'fcfs' && in_array($round['status'], ['open', 'closed'], true);
             $body .= '<tr data-id="' . e($round['round_id']) . '"><td>Round ' . e((string) $round['round_index']) . '</td><td>' . e(hk_full((string) $round['start_at'])) . '</td><td>' . e(hk_full((string) $round['deadline'])) . '</td><td>' . round_badge((string) $round['status']) . '</td><td>' . e((string) $round['submitted_count']) . '</td><td>' . e((string) $round['assigned_count']) . '</td><td>' . e($round['closed_at'] ? hk_full((string) $round['closed_at']) : '—') . '</td><td><div class="table-actions">';
-            if (in_array($round['status'], ['pending', 'open'], true) && $round['status'] !== 'open') {
+            if (in_array($round['status'], ['pending', 'open'], true) && $round['status'] !== 'open' && $exam['status'] !== 'completed') {
                 $body .= '<button type="button" class="btn btn-link" data-bs-toggle="modal" data-bs-target="#open-' . e($round['round_id']) . '">Open</button>';
             }
-            if ($round['status'] === 'open') {
+            if ($round['status'] === 'open' && $exam['status'] !== 'completed') {
                 $body .= '<button type="button" class="btn btn-link" data-bs-toggle="modal" data-bs-target="#close-' . e($round['round_id']) . '">Close</button>';
             }
-            if ($canAccept) {
-                $body .= '<button type="button" class="btn btn-link accept-open" data-round="' . e($round['round_id']) . '" data-index="' . e((string) $round['round_index']) . '">Accept</button>';
+            if ($canRun) {
+                $body .= '<button type="button" class="btn btn-link run-now" data-round="' . e($round['round_id']) . '" data-index="' . e((string) $round['round_index']) . '">Run now</button>';
             }
-            if (in_array($round['status'], ['pending', 'open'], true)) {
+            if ($canEdit) {
                 $body .= '<button type="button" class="btn btn-link edit-time" data-round="' . e($round['round_id']) . '" data-index="' . e((string) $round['round_index']) . '" data-start="' . e(hk_input((string) $round['start_at'])) . '" data-deadline="' . e(hk_input((string) $round['deadline'])) . '">Edit time</button>';
+                $body .= '<button type="button" class="btn btn-link text-danger remove-round" data-round="' . e($round['round_id']) . '" data-index="' . e((string) $round['round_index']) . '">Remove</button>';
             }
             $body .= '</div></td></tr>';
         }
@@ -124,7 +119,7 @@ try {
             $body .= modal_start('open-' . $round['round_id'], 'Open Round ' . $round['round_index'], 'open_round', ['exam_id' => $examId, 'round_id' => $round['round_id']]);
             if ($openOthers !== []) {
                 $other = array_values($openOthers)[0];
-                $body .= '<p>Round ' . e((string) $other['round_index']) . ' is still open. It will be closed before Round ' . e((string) $round['round_index']) . ' opens.</p>';
+                $body .= '<p>Round ' . e((string) $other['round_index']) . ' is still open. Its lists will be assigned and it will close before Round ' . e((string) $round['round_index']) . ' opens.</p>';
             } else {
                 $body .= '<p>Students can submit preferences while this round is open.</p>';
             }
@@ -132,7 +127,7 @@ try {
         }
         if ($round['status'] === 'open') {
             $body .= modal_start('close-' . $round['round_id'], 'Close Round ' . $round['round_index'], 'close_round', ['exam_id' => $examId, 'round_id' => $round['round_id']]);
-            $body .= '<p>Time slots already taken stay with their groups.</p>';
+            $body .= '<p>Closing this round assigns time slots from the lists that were submitted, earliest list first. Groups that already have a time slot stay where they are.</p>';
             $body .= modal_end('Close Round ' . $round['round_index']);
         }
     }
@@ -141,62 +136,53 @@ try {
     $body .= text_field('start_at', 'Opens', '', ['id' => 'edit-start', 'type' => 'datetime-local', 'help' => 'Hong Kong time.']);
     $body .= text_field('deadline', 'Deadline', '', ['id' => 'edit-deadline', 'type' => 'datetime-local', 'help' => 'Hong Kong time.']);
     $body .= modal_end('Save round time');
+    $body .= modal_start('remove-round', 'Remove this round', 'remove_round', ['exam_id' => $examId]);
+    $body .= '<input type="hidden" name="round_id" id="remove-round-id" value="">';
+    $body .= '<p id="remove-round-text">Remove this round. It has not opened, and nobody has submitted a list.</p>';
+    $body .= modal_end('Remove round', true);
+    $body .= modal_start('run-now', 'Run the lists now', 'run_now', ['exam_id' => $examId]);
+    $body .= '<input type="hidden" name="round_id" id="run-round-id" value="">';
+    $body .= '<p id="run-now-text">Assign time slots from the lists submitted so far. Groups that already have a time slot stay where they are. If the deadline has passed, the round closes.</p>';
+    $body .= modal_end('Run now');
     $nextIndex = $rounds === [] ? 1 : ((int) $rounds[0]['round_index'] + 1);
     $body .= modal_start('add-round', 'Add Round ' . $nextIndex, 'add_round', ['exam_id' => $examId]);
     $body .= '<p>Only groups still waiting will choose again. Groups that already have a time slot stay where they are.</p>';
     $body .= text_field('start_at', 'Opens', '', ['id' => 'add-start', 'type' => 'datetime-local', 'help' => 'Hong Kong time.']);
     $body .= text_field('deadline', 'Deadline', '', ['id' => 'add-deadline', 'type' => 'datetime-local', 'help' => 'Hong Kong time.']);
     $body .= modal_end('Add Round ' . $nextIndex);
-    $body .= modal_start('accept-modal', 'Accept preferences', 'accept', ['exam_id' => $examId]);
-    $body .= '<input type="hidden" name="round_id" id="accept-round" value="">';
-    $body .= '<p id="accept-summary">Update the preview to see how many groups will receive a time slot.</p>';
-    $body .= text_field('random_seed', 'Random seed', '', ['id' => 'accept-seed', 'help' => 'Leave it as generated, or replace it and update the numbers. The same seed gives the same order.']);
-    $body .= '<button class="btn btn-outline-secondary" type="button" id="update-preview">Update numbers</button>';
-    $body .= modal_end('Accept preferences');
     $body .= '<div class="offcanvas offcanvas-end" tabindex="-1" id="detail-canvas"><div class="offcanvas-header"><h2 class="offcanvas-title h5">Round</h2><button type="button" class="btn-close" data-bs-dismiss="offcanvas" aria-label="Close"></button></div><div class="offcanvas-body"></div></div>';
     $body .= '<script>
-    document.querySelectorAll(".edit-time").forEach(function (button) {
-        button.addEventListener("click", function () {
+    document.addEventListener("click", function (event) {
+        const edit = event.target.closest(".edit-time");
+        if (edit) {
             const form = document.querySelector("#edit-time form");
-            form.querySelector("#edit-round-id").value = button.dataset.round;
-            form.querySelector("#edit-start").value = button.dataset.start;
-            form.querySelector("#edit-start").dataset.initial = button.dataset.start;
-            form.querySelector("#edit-deadline").value = button.dataset.deadline;
-            form.querySelector("#edit-deadline").dataset.initial = button.dataset.deadline;
-            document.getElementById("edit-time-title").textContent = "Change the time of Round " + button.dataset.index;
+            form.querySelector("#edit-round-id").value = edit.dataset.round || "";
+            form.querySelector("#edit-start").value = edit.dataset.start || "";
+            form.querySelector("#edit-start").dataset.initial = edit.dataset.start || "";
+            form.querySelector("#edit-deadline").value = edit.dataset.deadline || "";
+            form.querySelector("#edit-deadline").dataset.initial = edit.dataset.deadline || "";
+            document.getElementById("edit-time-title").textContent = "Change the time of Round " + (edit.dataset.index || "");
             bootstrap.Modal.getOrCreateInstance(document.getElementById("edit-time")).show();
-        });
-    });
-    function loadPreview(roundId) {
-        const seed = document.getElementById("accept-seed").value;
-        const url = new URL(location.href);
-        url.searchParams.set("ajax", "preview");
-        url.searchParams.set("round_id", roundId);
-        url.searchParams.set("seed", seed);
-        fetch(url, { headers: { Accept: "application/json" } }).then(r => r.json()).then(function (data) {
-            if (!data.ok) { return; }
-            document.getElementById("accept-seed").value = data.seed;
-            document.getElementById("accept-seed").dataset.initial = String(data.seed);
-            const closeNote = data.will_close ? " The round will close." : "";
-            document.getElementById("accept-summary").textContent = data.assigned + " groups will receive a time slot. " + data.unsatisfied + " groups cannot be given any time slot on their list. " + data.no_choice + " groups have not submitted a list." + closeNote;
-        });
-    }
-    document.querySelectorAll(".accept-open").forEach(function (button) {
-        button.addEventListener("click", function () {
-            document.getElementById("accept-round").value = button.dataset.round;
-            document.getElementById("accept-modal-title").textContent = "Accept preferences for Round " + button.dataset.index;
-            document.getElementById("accept-seed").value = "";
-            loadPreview(button.dataset.round);
-            bootstrap.Modal.getOrCreateInstance(document.getElementById("accept-modal")).show();
-        });
-    });
-    document.getElementById("update-preview")?.addEventListener("click", function () {
-        loadPreview(document.getElementById("accept-round").value);
+            return;
+        }
+        const remove = event.target.closest(".remove-round");
+        if (remove) {
+            document.querySelector("#remove-round form #remove-round-id").value = remove.dataset.round || "";
+            document.getElementById("remove-round-text").textContent = "Remove Round " + (remove.dataset.index || "") + ". It has not opened, and nobody has submitted a list.";
+            bootstrap.Modal.getOrCreateInstance(document.getElementById("remove-round")).show();
+            return;
+        }
+        const run = event.target.closest(".run-now");
+        if (run) {
+            document.querySelector("#run-now form #run-round-id").value = run.dataset.round || "";
+            document.getElementById("run-now-title").textContent = "Run Round " + (run.dataset.index || "") + " now";
+            bootstrap.Modal.getOrCreateInstance(document.getElementById("run-now")).show();
+        }
     });
     document.addEventListener("DOMContentLoaded", function () {
-        const acceptNow = ' . json_encode($acceptId) . ';
-        if (acceptNow) {
-            const button = document.querySelector(".accept-open[data-round=\'" + acceptNow + "\']");
+        const runNow = ' . json_encode($runId) . ';
+        if (runNow) {
+            const button = document.querySelector(".run-now[data-round=\'" + runNow + "\']");
             if (button) { button.click(); }
         }
         const detailId = new URL(location.href).searchParams.get("detail");
@@ -212,7 +198,7 @@ try {
     }
     render_admin($admin, [
         'title' => 'Rounds',
-        'subtitle' => 'Open a round, close it, or accept lists after the deadline.',
+        'subtitle' => 'Open a round, close it, or run the lists now.',
         'nav' => 'exams',
         'exam' => $exam,
         'exam_nav' => 'rounds',

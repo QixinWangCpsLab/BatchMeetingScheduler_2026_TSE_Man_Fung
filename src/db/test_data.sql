@@ -302,19 +302,19 @@ VALUES
     ('01900001-0000-7000-8000-000000000803', @round_fcfs, '01900001-0000-7000-8000-000000000303', '01900001-0000-7000-8000-000000000105', NULL, NULL, 'manual', @manual_at, 'teacher.demo');
 
 INSERT INTO credential_delivery
-    (delivery_id, student_id, exam_id, requested_by_admin_username, status, requested_at, completed_at, error_message)
+    (delivery_id, email_type, student_id, exam_id, recipient_admin_username, requested_by_admin_username, status, requested_at, completed_at, error_message)
 VALUES
-    ('01900001-0000-7000-8000-000000000901', '22000001d', @exam_fcfs, 'teacher.demo', 'sent', @mail_at, @mail_done, NULL),
-    ('01900001-0000-7000-8000-000000000902', '22000002d', @exam_fcfs, 'teacher.demo', 'sent', @mail_at, @mail_done, NULL),
-    ('01900001-0000-7000-8000-000000000903', '22000003d', @exam_fcfs, 'teacher.demo', 'sent', @mail_at, @mail_done, NULL),
-    ('01900001-0000-7000-8000-000000000904', '22000004d', @exam_fcfs, 'teacher.demo', 'sent', @mail_at, @mail_done, NULL),
-    ('01900001-0000-7000-8000-000000000905', '22000005d', @exam_fcfs, 'teacher.demo', 'failed', @mail_at, @mail_done, 'The mail server rejected the address.'),
-    ('01900001-0000-7000-8000-000000000906', '22000007d', @exam_fcfs, 'teacher.demo', 'downloaded', @mail_at, @mail_done, NULL),
-    ('01900002-0000-7000-8000-000000000911', '22000001d', @exam_sealed, 'prof.demo', 'sent', @sub_sealed, DATE_ADD(@sub_sealed, INTERVAL 1 MINUTE), NULL),
-    ('01900002-0000-7000-8000-000000000912', '23000001d', @exam_sealed, 'prof.demo', 'sent', @sub_sealed, DATE_ADD(@sub_sealed, INTERVAL 1 MINUTE), NULL),
-    ('01900002-0000-7000-8000-000000000913', '23000002d', @exam_sealed, 'prof.demo', 'sent', @sub_sealed, DATE_ADD(@sub_sealed, INTERVAL 1 MINUTE), NULL),
-    ('01900002-0000-7000-8000-000000000914', '23000004d', @exam_sealed, 'prof.demo', 'sent', @sub_sealed, DATE_ADD(@sub_sealed, INTERVAL 1 MINUTE), NULL),
-    ('01900002-0000-7000-8000-000000000915', '23000005d', @exam_sealed, 'prof.demo', 'failed', @sub_sealed, DATE_ADD(@sub_sealed, INTERVAL 1 MINUTE), 'The mail server rejected the address.');
+    ('01900001-0000-7000-8000-000000000901', 'entry', '22000001d', @exam_fcfs, NULL, 'teacher.demo', 'sent', @mail_at, @mail_done, NULL),
+    ('01900001-0000-7000-8000-000000000902', 'entry', '22000002d', @exam_fcfs, NULL, 'teacher.demo', 'sent', @mail_at, @mail_done, NULL),
+    ('01900001-0000-7000-8000-000000000903', 'entry', '22000003d', @exam_fcfs, NULL, 'teacher.demo', 'sent', @mail_at, @mail_done, NULL),
+    ('01900001-0000-7000-8000-000000000904', 'entry', '22000004d', @exam_fcfs, NULL, 'teacher.demo', 'sent', @mail_at, @mail_done, NULL),
+    ('01900001-0000-7000-8000-000000000905', 'entry', '22000005d', @exam_fcfs, NULL, 'teacher.demo', 'failed', @mail_at, @mail_done, 'The mail server rejected the address.'),
+    ('01900001-0000-7000-8000-000000000906', 'entry', '22000007d', @exam_fcfs, NULL, 'teacher.demo', 'downloaded', @mail_at, @mail_done, NULL),
+    ('01900002-0000-7000-8000-000000000911', 'entry', '22000001d', @exam_sealed, NULL, 'prof.demo', 'sent', @sub_sealed, DATE_ADD(@sub_sealed, INTERVAL 1 MINUTE), NULL),
+    ('01900002-0000-7000-8000-000000000912', 'entry', '23000001d', @exam_sealed, NULL, 'prof.demo', 'sent', @sub_sealed, DATE_ADD(@sub_sealed, INTERVAL 1 MINUTE), NULL),
+    ('01900002-0000-7000-8000-000000000913', 'entry', '23000002d', @exam_sealed, NULL, 'prof.demo', 'sent', @sub_sealed, DATE_ADD(@sub_sealed, INTERVAL 1 MINUTE), NULL),
+    ('01900002-0000-7000-8000-000000000914', 'entry', '23000004d', @exam_sealed, NULL, 'prof.demo', 'sent', @sub_sealed, DATE_ADD(@sub_sealed, INTERVAL 1 MINUTE), NULL),
+    ('01900002-0000-7000-8000-000000000915', 'entry', '23000005d', @exam_sealed, NULL, 'prof.demo', 'failed', @sub_sealed, DATE_ADD(@sub_sealed, INTERVAL 1 MINUTE), 'The mail server rejected the address.');
 
 INSERT INTO audit_event
     (audit_id, exam_id, round_id, run_id, actor_admin_username, event_type, detail, event_at)

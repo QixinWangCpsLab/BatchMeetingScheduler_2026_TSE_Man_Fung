@@ -13,7 +13,7 @@ try {
 
     if (($_GET['ajax'] ?? '') === 'admins') {
         if (!$canGrant) {
-            json_out(['ok' => false, 'message' => 'Only the person who created this exam, or a professor, can add another admin.'], 403);
+            json_out(['ok' => false, 'message' => 'Only a professor can add another admin.'], 403);
         }
         $term = search_like((string) ($_GET['q'] ?? ''));
         $rows = $term === '%%' ? [] : db_all(
@@ -76,7 +76,7 @@ try {
     );
     $body = '';
     if (!$canGrant) {
-        $body .= '<p>Only the person who created this exam, or a professor, can change who manages this exam.</p>';
+        $body .= '<p>Only a professor can add or remove an admin.</p>';
     } else {
         $body .= '<form class="mb-3" id="admin-search-form"><label class="form-label" for="admin-q">Add an admin</label><input class="form-control" id="admin-q" name="q" autocomplete="off"><div id="admin-results"></div></form>';
     }

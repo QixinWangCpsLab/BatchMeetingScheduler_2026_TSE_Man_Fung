@@ -136,8 +136,21 @@ function mode_label(string $mode): string
 function mode_sentence(string $mode): string
 {
     return $mode === 'sealed'
-        ? 'No time slot is given until you accept the lists after the deadline.'
-        : 'Time slots are taken as soon as a group submits.';
+        ? 'Later acceptance is not available yet. Lists can be stored, and no time slots are assigned from them.'
+        : 'Groups submit a list. Time slots are assigned when the round closes, earliest list first.';
+}
+
+function chair_warning_html(string $examId): string
+{
+    $groups = (int) db_value('SELECT COUNT(*) FROM project_group WHERE exam_id = ?', [$examId]);
+    $slots = (int) db_value('SELECT COUNT(*) FROM exam_timeslot WHERE exam_id = ?', [$examId]);
+    if ($groups < 1 || $slots >= $groups) {
+        return '';
+    }
+    $slotWord = $slots === 1 ? 'time slot' : 'time slots';
+    $groupWord = $groups === 1 ? 'group' : 'groups';
+    return '<div class="alert alert-warning" role="status">There are ' . e((string) $slots) . ' ' . $slotWord
+        . ' and ' . e((string) $groups) . ' ' . $groupWord . '. Some groups will not get a time slot.</div>';
 }
 
 function round_label(string $status): string

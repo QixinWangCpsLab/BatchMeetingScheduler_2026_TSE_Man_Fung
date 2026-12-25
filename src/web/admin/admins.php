@@ -62,106 +62,62 @@ try {
             $username = post_str('username');
             $email = post_str('email');
             $role = post_str('role');
-            $password = (string) ($_POST['temporary_password'] ?? '');
             $errors = [];
-            if ($name === '') {
+            if ($name === '' || mb_strlen($name) > 248) {
                 $errors['display_name'] = 'Enter a name.';
             }
             if ($username === '' || $username !== normalize_teacher_username($username) || !username_is_valid($username)) {
                 $errors['username'] = username_rule_message();
-            } elseif (db_one('SELECT username FROM admin_user WHERE username = ?', [$username])) {
-                $errors['username'] = 'That username is already used.';
             }
             if (filter_var($email, FILTER_VALIDATE_EMAIL) === false) {
                 $errors['email'] = 'Enter a valid email address.';
-            } elseif (db_one('SELECT username FROM admin_user WHERE email = ?', [$email])) {
-                $errors['email'] = 'That email is already used.';
             }
             if (!in_array($role, ['ta', 'prof'], true)) {
                 $errors['role'] = 'Choose a role.';
             }
-            if (!password_rule_ok($password)) {
-                $errors['temporary_password'] = password_rule_message();
-            }
             if ($errors !== []) {
                 respond(['ok' => false, 'errors' => $errors, 'message' => 'Check the highlighted fields.']);
             }
+            $password = generate_student_password();
             $now = hk_now()->format('Y-m-d H:i:s');
-            db_exec(
-                'INSERT INTO admin_user
-                    (username, email, password_hash, display_name, role, is_active, created_at, updated_at, created_by_admin_username)
-                 VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?)',
-                [$username, $email, password_hash($password, PASSWORD_DEFAULT), $name, $role, $now, $now, $admin['username']]
-            );
+            try {
+                db_tx(static function () use ($username, $email, $password, $name, $role, $now, $admin): void {
+                    $taken = db_one(
+                        'SELECT username, email FROM admin_user WHERE username = ? OR email = ? FOR UPDATE',
+                        [$username, $email]
+                    );
+                    if ($taken !== null) {
+                        throw new RuntimeException((string) $taken['username'] === $username ? 'name-used' : 'email-used');
+                    }
+                    db_exec(
+                        'INSERT INTO admin_user
+                            (username, email, password_hash, display_name, role, is_active, created_at, updated_at, created_by_admin_username)
+                         VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?)',
+                        [$username, $email, password_hash($password, PASSWORD_DEFAULT), $name, $role, $now, $now, $admin['username']]
+                    );
+                });
+            } catch (Throwable $e) {
+                $text = $e->getMessage();
+                if ($text === 'name-used' || str_contains($text, 'PRIMARY')) {
+                    respond(['ok' => false, 'errors' => ['username' => 'That username is already used.'], 'message' => 'That username is already used.']);
+                }
+                if ($text === 'email-used' || str_contains($text, 'uq_admin_email')) {
+                    respond(['ok' => false, 'errors' => ['email' => 'That email is already used.'], 'message' => 'That email is already used.']);
+                }
+                throw $e;
+            }
             audit_write(null, null, null, (string) $admin['username'], 'account_created', 'Created admin account ' . $username . '.');
+            $mail = send_admin_account_mail((string) $admin['username'], [
+                'username' => $username,
+                'email' => $email,
+                'display_name' => $name,
+                'role' => $role,
+            ], $password);
             respond([
                 'ok' => true,
-                'message' => 'Admin account created.',
-                'secret' => [
-                    'password' => $password,
-                    'message' => 'Copy this temporary password now. It will not be shown again.',
-                ],
+                'message' => (string) $mail['message'],
                 'redirect' => 'admin/admins.php',
             ]);
-        }
-        if ($action === 'update') {
-            $username = post_str('username');
-            $row = db_one('SELECT * FROM admin_user WHERE username = ?', [$username]);
-            if ($row === null) {
-                respond(['ok' => false, 'message' => 'That account was not found.']);
-            }
-            $name = post_str('display_name');
-            $email = post_str('email');
-            $role = post_str('role');
-            $errors = [];
-            if ($name === '') {
-                $errors['display_name'] = 'Enter a name.';
-            }
-            if (filter_var($email, FILTER_VALIDATE_EMAIL) === false) {
-                $errors['email'] = 'Enter a valid email address.';
-            } elseif (db_one('SELECT username FROM admin_user WHERE email = ? AND username <> ?', [$email, $username])) {
-                $errors['email'] = 'That email is already used.';
-            }
-            if (!in_array($role, ['ta', 'prof'], true)) {
-                $errors['role'] = 'Choose a role.';
-            }
-            if ($username === (string) $admin['username'] && $role !== (string) $admin['role']) {
-                $errors['role'] = 'A professor cannot change their own role.';
-            }
-            if ($errors !== []) {
-                respond(['ok' => false, 'errors' => $errors, 'message' => 'Check the highlighted fields.']);
-            }
-            db_exec(
-                'UPDATE admin_user SET display_name = ?, email = ?, role = ?, updated_at = ? WHERE username = ?',
-                [$name, $email, $role, hk_now()->format('Y-m-d H:i:s'), $username]
-            );
-            audit_write(null, null, null, (string) $admin['username'], 'profile_updated', 'Updated admin account ' . $username . '.');
-            respond(['ok' => true, 'message' => 'Account updated.', 'redirect' => 'admin/admins.php?flash_row=' . rawurlencode($username)]);
-        }
-        if ($action === 'disable' || $action === 'enable') {
-            $username = post_str('username');
-            $row = db_one('SELECT * FROM admin_user WHERE username = ?', [$username]);
-            if ($row === null) {
-                respond(['ok' => false, 'message' => 'That account was not found.']);
-            }
-            if ($action === 'disable') {
-                if ($username === (string) $admin['username']) {
-                    respond(['ok' => false, 'message' => 'You cannot disable your own account.']);
-                }
-                if (post_str('confirm_code') !== $username) {
-                    respond(['ok' => false, 'errors' => ['confirm_code' => 'Type the username to confirm.'], 'message' => 'Type the username to confirm.']);
-                }
-                $titles = sole_creator_titles($username);
-                if ($titles !== []) {
-                    respond(['ok' => false, 'message' => $row['display_name'] . ' is the only active admin on ' . implode(', ', $titles) . '. Add another admin before disabling this account.']);
-                }
-                db_exec('UPDATE admin_user SET is_active = 0, updated_at = ? WHERE username = ?', [hk_now()->format('Y-m-d H:i:s'), $username]);
-                audit_write(null, null, null, (string) $admin['username'], 'account_disabled', 'Disabled admin account ' . $username . '.');
-                respond(['ok' => true, 'message' => $row['display_name'] . ' is disabled.', 'redirect' => 'admin/admins.php?flash_row=' . rawurlencode($username)]);
-            }
-            db_exec('UPDATE admin_user SET is_active = 1, updated_at = ? WHERE username = ?', [hk_now()->format('Y-m-d H:i:s'), $username]);
-            audit_write(null, null, null, (string) $admin['username'], 'account_enabled', 'Enabled admin account ' . $username . '.');
-            respond(['ok' => true, 'message' => $row['display_name'] . ' is active.', 'redirect' => 'admin/admins.php?flash_row=' . rawurlencode($username)]);
         }
         respond(['ok' => false, 'message' => 'That action is not available.']);
     }
@@ -172,11 +128,10 @@ try {
          LEFT JOIN admin_user c ON c.username = u.created_by_admin_username
          ORDER BY u.display_name ASC'
     );
-    $body = '<p class="form-text">Passwords are never shown in this list.</p>';
+    $body = '<p class="form-text">A new account gets a random password by email. The password is not shown here. Disabling an account is a database change.</p>';
     $body .= '<table id="admin-table" data-client-table data-detail-url="' . e(request_path()) . '" data-sort-name="name" data-sort-order="asc">';
-    $body .= '<thead><tr><th data-field="name" data-sortable="true">Name</th><th data-field="username" data-sortable="true">Username</th><th data-field="email" data-sortable="true">Email</th><th data-field="role" data-sortable="true">Role</th><th data-field="status" data-sortable="true">Status</th><th data-field="last" data-sortable="true">Last sign-in</th><th data-field="created" data-sortable="true">Created</th><th data-field="creator" data-sortable="true">Created by</th><th>Actions</th></tr></thead><tbody>';
+    $body .= '<thead><tr><th data-field="name" data-sortable="true">Name</th><th data-field="username" data-sortable="true">Username</th><th data-field="email" data-sortable="true">Email</th><th data-field="role" data-sortable="true">Role</th><th data-field="status" data-sortable="true">Status</th><th data-field="last" data-sortable="true">Last sign-in</th><th data-field="created" data-sortable="true">Created</th><th data-field="creator" data-sortable="true">Created by</th></tr></thead><tbody>';
     foreach ($rows as $row) {
-        $self = $row['username'] === $admin['username'];
         $body .= '<tr data-id="' . e($row['username']) . '">';
         $body .= '<td>' . e($row['display_name']) . '</td>';
         $body .= '<td>' . e($row['username']) . '</td>';
@@ -186,16 +141,7 @@ try {
         $body .= '<td>' . e($row['last_login_at'] ? hk_full((string) $row['last_login_at']) : 'Has not signed in') . '</td>';
         $body .= '<td>' . e(hk_full((string) $row['created_at'])) . '</td>';
         $body .= '<td>' . e($row['creator_name'] ?: '—') . '</td>';
-        $body .= '<td><div class="table-actions">';
-        $body .= '<button type="button" class="btn btn-link edit-admin" data-username="' . e($row['username']) . '" data-name="' . e($row['display_name']) . '" data-email="' . e($row['email']) . '" data-role="' . e($row['role']) . '" data-self="' . ($self ? '1' : '0') . '">Edit</button>';
-        if ((int) $row['is_active'] === 1) {
-            if (!$self) {
-                $body .= '<button type="button" class="btn btn-link text-danger disable-admin" data-username="' . e($row['username']) . '" data-name="' . e($row['display_name']) . '">Disable</button>';
-            }
-        } else {
-            $body .= '<form class="js-form d-inline" method="post"><input type="hidden" name="csrf" value="' . e(csrf_token()) . '"><input type="hidden" name="action" value="enable"><input type="hidden" name="username" value="' . e($row['username']) . '"><button class="btn btn-link" type="submit" data-busy-label="Saving">Enable</button></form>';
-        }
-        $body .= '</div></td></tr>';
+        $body .= '</tr>';
     }
     $body .= '</tbody></table>';
     $body .= '<div class="offcanvas offcanvas-end" tabindex="-1" id="detail-canvas" aria-labelledby="detail-title"><div class="offcanvas-header"><h2 class="offcanvas-title h5" id="detail-title">Details</h2><button type="button" class="btn-close" data-bs-dismiss="offcanvas" aria-label="Close"></button></div><div class="offcanvas-body"></div></div>';
@@ -205,62 +151,19 @@ try {
     $body .= text_field('username', 'Username', '', ['required' => true, 'help' => username_rule_message()]);
     $body .= text_field('email', 'Email', '', ['type' => 'email', 'required' => true]);
     $body .= select_field('role', 'Role', 'ta', ['ta' => 'TA', 'prof' => 'Professor']);
-    $body .= password_field('temporary_password', 'Temporary password', ['help' => password_rule_message()]);
+    $body .= '<p class="form-text">A random password is emailed to this person. It is not shown on this page.</p>';
     $body .= modal_end('Create admin');
-
-    $body .= modal_start('edit-admin', 'Edit admin', 'update');
-    $body .= '<input type="hidden" name="username" id="edit-username" value="">';
-    $body .= text_field('display_name', 'Name', '', ['id' => 'edit-name', 'required' => true]);
-    $body .= text_field('username_display', 'Username', '', ['id' => 'edit-username-display', 'disabled' => true, 'help' => 'The login name cannot change.']);
-    $body .= text_field('email', 'Email', '', ['id' => 'edit-email', 'type' => 'email', 'required' => true]);
-    $body .= select_field('role', 'Role', 'ta', ['ta' => 'TA', 'prof' => 'Professor'], ['id' => 'edit-role']);
-    $body .= '<p class="form-text" id="edit-role-help" hidden>A professor cannot change their own role.</p>';
-    $body .= modal_end('Save admin');
-
-    $body .= modal_start('disable-admin', 'Disable admin', 'disable', [], '');
-    $body .= '<input type="hidden" name="username" id="disable-username" value="">';
-    $body .= '<p id="disable-copy"></p>';
-    $body .= text_field('confirm_code', 'Username', '', ['id' => 'disable-code', 'match' => '']);
-    $body .= modal_end('Disable account', true, 'Saving', true);
 
     $body .= '<script>
     document.querySelector("#username")?.setAttribute("data-live-check", location.pathname);
     document.querySelector("#username")?.setAttribute("data-live-ajax", "check");
     document.querySelector("#email")?.setAttribute("data-live-check", location.pathname + "?field=email");
     document.querySelector("#email")?.setAttribute("data-live-ajax", "check");
-    document.querySelectorAll(".edit-admin").forEach(function (button) {
-        button.addEventListener("click", function () {
-            const form = document.querySelector("#edit-admin form");
-            form.elements.username.value = button.dataset.username;
-            form.querySelector("#edit-username-display").value = button.dataset.username;
-            form.elements.display_name.value = button.dataset.name;
-            form.elements.display_name.dataset.initial = button.dataset.name;
-            form.elements.email.value = button.dataset.email;
-            form.elements.email.dataset.initial = button.dataset.email;
-            form.elements.role.value = button.dataset.role;
-            form.elements.role.dataset.initial = button.dataset.role;
-            form.elements.role.disabled = button.dataset.self === "1";
-            document.getElementById("edit-role-help").hidden = button.dataset.self !== "1";
-            bootstrap.Modal.getOrCreateInstance(document.getElementById("edit-admin")).show();
-        });
-    });
-    document.querySelectorAll(".disable-admin").forEach(function (button) {
-        button.addEventListener("click", function () {
-            const form = document.querySelector("#disable-admin form");
-            form.elements.username.value = button.dataset.username;
-            const input = form.querySelector("[data-match-input]");
-            input.dataset.match = button.dataset.username;
-            input.value = "";
-            document.getElementById("disable-copy").textContent = "Type " + button.dataset.username + " to disable " + button.dataset.name + ".";
-            form.querySelector("[type=submit]").disabled = true;
-            bootstrap.Modal.getOrCreateInstance(document.getElementById("disable-admin")).show();
-        });
-    });
     </script>';
 
     render_admin($admin, [
         'title' => 'Admins',
-        'subtitle' => 'Professor accounts can create and disable other admins.',
+        'subtitle' => 'Create an admin account. The password is emailed, not shown here.',
         'nav' => 'admins',
         'actions' => '<button class="btn btn-poly" type="button" data-bs-toggle="modal" data-bs-target="#create-admin">New admin</button>',
     ], $body);

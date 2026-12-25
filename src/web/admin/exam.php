@@ -21,6 +21,8 @@ try {
             $result = close_round_action($admin, post_str('round_id'));
         } elseif ($action === 'add_round') {
             $result = add_round_action($admin, $examId, post_str('start_at'), post_str('deadline'));
+        } elseif ($action === 'save_labels') {
+            $result = save_exam_labels($admin, $examId, $_POST);
         } elseif ($action === 'complete') {
             $result = complete_exam_action($admin, $examId, post_str('confirm_code'));
         } elseif ($action === 'delete_draft') {
@@ -34,16 +36,12 @@ try {
     $groupCount = (int) db_value('SELECT COUNT(*) FROM project_group WHERE exam_id = ?', [$examId]);
     $assigned = (int) db_value('SELECT COUNT(*) FROM assignment a JOIN project_group g ON g.group_id = a.group_id WHERE g.exam_id = ?', [$examId]);
     $available = (int) db_value('SELECT COUNT(*) FROM exam_timeslot WHERE exam_id = ? AND status = "available"', [$examId]);
-    $failed = (int) db_value('SELECT COUNT(*) FROM credential_delivery WHERE exam_id = ? AND status = "failed"', [$examId]);
+    $failed = (int) db_value('SELECT COUNT(*) FROM credential_delivery WHERE exam_id = ? AND email_type = "entry" AND status = "failed"', [$examId]);
     $submitted = 0;
     if ($round !== null) {
         $submitted = (int) db_value('SELECT COUNT(*) FROM preference_submission WHERE round_id = ? AND status = "current"', [$round['round_id']]);
     }
     $openRound = db_one('SELECT * FROM exam_round WHERE exam_id = ? AND status = "open" ORDER BY round_index DESC LIMIT 1', [$examId]);
-    $waiting = $groupCount - $assigned;
-    $acceptRound = sealed_accept_round($examId);
-    $showAccept = $exam['status'] === 'active' && $exam['acceptance_mode'] === 'sealed' && $acceptRound !== null && $waiting > 0;
-
     $actions = roster_export_form($examId);
     if ($exam['status'] === 'draft') {
         $actions .= '<a class="btn btn-poly" href="' . e(app_url(continue_setup_href($examId))) . '">Continue setup</a>';
@@ -52,10 +50,8 @@ try {
         }
     }
     if ($exam['status'] === 'active' && $exam['acceptance_mode'] === 'fcfs' && $openRound !== null) {
+        $actions .= '<a class="btn btn-outline-secondary" href="' . e(app_url('admin/exam-rounds.php?exam=' . rawurlencode($examId) . '&run=' . rawurlencode((string) $openRound['round_id']))) . '">Run now</a>';
         $actions .= '<button class="btn btn-outline-secondary" type="button" data-bs-toggle="modal" data-bs-target="#close-round">Close round</button>';
-    }
-    if ($showAccept) {
-        $actions .= '<a class="btn btn-poly" href="' . e(app_url('admin/exam-rounds.php?exam=' . rawurlencode($examId) . '&accept=' . rawurlencode((string) $acceptRound['round_id']))) . '">Accept preferences</a>';
     }
     if ($exam['status'] === 'active') {
         $actions .= '<button class="btn btn-outline-secondary" type="button" data-bs-toggle="modal" data-bs-target="#add-round">Add next round</button>';
@@ -70,11 +66,21 @@ try {
     $body = '<div class="exam-mast"><p class="exam-subject">' . e($exam['subject']) . '</p><p class="exam-code">' . e($exam['exam_code']) . '</p><p class="exam-badges">'
         . exam_badge((string) $exam['status']) . mode_badge((string) $exam['acceptance_mode']) . '</p></div>';
     $body .= '<p class="mode-line">' . e(mode_sentence((string) $exam['acceptance_mode'])) . '</p>';
+    $body .= chair_warning_html($examId);
+    if ($exam['status'] === 'active') {
+        $body .= '<section class="panel mb-4"><form class="js-form" method="post">';
+        $body .= csrf_input();
+        $body .= '<input type="hidden" name="action" value="save_labels"><input type="hidden" name="exam_id" value="' . e($examId) . '">';
+        $body .= text_field('title', 'Title', (string) $exam['title'], ['required' => true]);
+        $body .= text_field('subject', 'Subject', (string) $exam['subject'], ['required' => true]);
+        $body .= '<p class="form-text">The entry code, time slot length, and choice limit stay as they were set up.</p>';
+        $body .= '<button class="btn btn-outline-secondary" type="submit">Save title and subject</button></form></section>';
+    }
     $body .= count_strip([
         ['count' => $groupCount, 'label' => 'Groups', 'href' => app_url('admin/exam-groups.php?exam=' . rawurlencode($examId))],
         ['count' => $assigned, 'label' => 'Assigned', 'href' => app_url('admin/exam-assignments.php?exam=' . rawurlencode($examId))],
         ['count' => $available, 'label' => 'Chairs still available', 'href' => app_url('admin/exam-timeslots.php?exam=' . rawurlencode($examId) . '&filter=empty')],
-        ['count' => $failed, 'label' => 'Failed emails', 'href' => app_url('admin/exam-deliveries.php?exam=' . rawurlencode($examId) . '&filter=failed')],
+        ['count' => $failed, 'label' => 'Failed entry emails', 'href' => app_url('admin/exam-deliveries.php?exam=' . rawurlencode($examId) . '&filter=failed')],
     ]);
     $body .= '<div class="dashboard-grid"><section class="panel"><h2 class="h5">This round</h2>';
     if ($round === null) {
@@ -110,14 +116,14 @@ try {
         $others = db_all('SELECT round_index FROM exam_round WHERE exam_id = ? AND status = "open" AND round_id <> ?', [$examId, $round['round_id']]);
         $body .= modal_start('open-round', 'Open Round ' . $round['round_index'], 'open_round', ['exam_id' => $examId, 'round_id' => $round['round_id']]);
         if ($others !== []) {
-            $body .= '<p>Round ' . e((string) $others[0]['round_index']) . ' is still open. It will be closed before Round ' . e((string) $round['round_index']) . ' opens.</p>';
+            $body .= '<p>Round ' . e((string) $others[0]['round_index']) . ' is still open. Its lists will be assigned and it will close before Round ' . e((string) $round['round_index']) . ' opens.</p>';
         } else {
             $body .= '<p>Students can submit preferences while this round is open.</p>';
         }
         $body .= modal_end('Open Round ' . $round['round_index']);
         if ($openRound !== null) {
             $body .= modal_start('close-round', 'Close Round ' . $openRound['round_index'], 'close_round', ['exam_id' => $examId, 'round_id' => $openRound['round_id']]);
-            $body .= '<p>Time slots already taken stay with their groups.</p>';
+            $body .= '<p>Closing this round assigns time slots from the lists that were submitted, earliest list first. Groups that already have a time slot stay where they are.</p>';
             $body .= modal_end('Close Round ' . $openRound['round_index']);
         }
     }

@@ -114,10 +114,16 @@ try {
         foreach ($page['rows'] as $slot) {
             $number = (int) ($numbers[$slot['timeslot_id']] ?? 0);
             $used = (int) $slot['choice_count'] > 0 || $slot['group_id'] !== null;
+            $seated = $slot['group_id'] !== null;
             $label = hk_range((string) $slot['start_at'], (string) $slot['end_at']) . ', time slot ' . $number;
             $actions = '';
+            if (!$completed && !$seated) {
+                $actions .= '<button type="button" class="btn btn-link change-time" data-id="'
+                    . e($slot['timeslot_id']) . '" data-label="' . e($label) . '" data-start="'
+                    . e(hk_input((string) $slot['start_at'])) . '" data-end="' . e(hk_input((string) $slot['end_at'])) . '">Change time</button>';
+            }
             if (!$completed && !$used && $slot['status'] === 'available') {
-                $actions = '<button type="button" class="btn btn-link text-danger remove-slot" data-id="'
+                $actions .= '<button type="button" class="btn btn-link text-danger remove-slot" data-id="'
                     . e($slot['timeslot_id']) . '" data-label="' . e($label) . '">Remove</button>';
             }
             $mapped[] = [
@@ -159,6 +165,12 @@ try {
         $action = (string) ($_POST['action'] ?? '');
         if ($action === 'add_slots') {
             $result = add_timeslots_action($admin, $examId, $_POST);
+        } elseif ($action === 'change_time') {
+            if ($completed) {
+                $result = ['ok' => false, 'message' => 'This exam is completed.'];
+            } else {
+                $result = replace_timeslot_action($admin, post_str('timeslot_id'), post_str('start_at'), post_str('end_at'));
+            }
         } elseif ($action === 'remove_slot') {
             if ($completed) {
                 $result = ['ok' => false, 'message' => 'This exam is completed.'];
@@ -172,7 +184,8 @@ try {
     }
 
     $filter = one_of((string) ($_GET['filter'] ?? 'all'), ['all', 'empty', 'occupied'], 'all');
-    $body = '<p>Overlapping chairs stay as separate time slots. The schedule and the table use the same filter.</p>';
+    $body = chair_warning_html($examId);
+    $body .= '<p>Overlapping chairs stay as separate time slots. The schedule and the table use the same filter.</p>';
     $body .= filter_bar('Time slots', [
         'all' => 'All time slots',
         'empty' => 'Empty only',
@@ -193,6 +206,12 @@ try {
         $body .= '</div><p id="plan-note" class="plan-note"></p>';
         $body .= modal_end('Add time slots');
         $body .= '</div>';
+        $body .= modal_start('change-time', 'Change this time', 'change_time', ['exam_id' => $examId]);
+        $body .= '<input type="hidden" name="timeslot_id" id="change-id" value="">';
+        $body .= '<p id="change-text">Lists that chose this time slot move with it. A seated group must be cleared first.</p>';
+        $body .= text_field('start_at', 'Starts', '', ['id' => 'change-start', 'type' => 'datetime-local', 'help' => 'Hong Kong time.']);
+        $body .= text_field('end_at', 'Ends', '', ['id' => 'change-end', 'type' => 'datetime-local', 'help' => 'Hong Kong time.']);
+        $body .= modal_end('Change time');
         $body .= modal_start('remove-slot', 'Remove this time slot', 'remove_slot', ['exam_id' => $examId]);
         $body .= '<input type="hidden" name="timeslot_id" id="remove-id" value="">';
         $body .= '<p id="remove-text">Remove this time slot.</p>';
@@ -230,6 +249,19 @@ try {
                 const url = new URL(boot.assignmentsUrl, location.href);
                 url.searchParams.set(move ? "move" : "clear", (move || clear).dataset.group || "");
                 location.href = url.toString();
+                return;
+            }
+            const change = event.target.closest(".change-time");
+            if (change) {
+                const changeForm = document.querySelector("#change-time form");
+                if (!changeForm) { return; }
+                changeForm.querySelector("#change-id").value = change.dataset.id || "";
+                changeForm.querySelector("#change-start").value = change.dataset.start || "";
+                changeForm.querySelector("#change-start").dataset.initial = change.dataset.start || "";
+                changeForm.querySelector("#change-end").value = change.dataset.end || "";
+                changeForm.querySelector("#change-end").dataset.initial = change.dataset.end || "";
+                document.getElementById("change-text").textContent = "Change the time slot at " + (change.dataset.label || "this time") + ". Lists that chose it move with it.";
+                bootstrap.Modal.getOrCreateInstance(document.getElementById("change-time")).show();
                 return;
             }
             const button = event.target.closest(".remove-slot");

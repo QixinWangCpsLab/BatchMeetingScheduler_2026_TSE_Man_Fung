@@ -316,7 +316,7 @@ function student_from(): string
          LEFT JOIN project_group g ON g.group_id = gm.group_id
          LEFT JOIN credential_delivery d ON d.delivery_id = (
             SELECT d2.delivery_id FROM credential_delivery d2
-            WHERE d2.exam_id = s.exam_id AND d2.student_id = s.student_id
+            WHERE d2.exam_id = s.exam_id AND d2.student_id = s.student_id AND d2.email_type = "entry"
             ORDER BY d2.requested_at DESC, d2.delivery_id DESC
             LIMIT 1
          )';

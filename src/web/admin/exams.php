@@ -15,7 +15,7 @@ try {
             (SELECT COUNT(*) FROM project_group g WHERE g.exam_id = e.exam_id) AS group_count,
             (SELECT COUNT(*) FROM assignment a JOIN project_group g ON g.group_id = a.group_id WHERE g.exam_id = e.exam_id) AS assigned_count,
             (SELECT COUNT(*) FROM exam_timeslot t WHERE t.exam_id = e.exam_id) AS slot_count,
-            (SELECT COUNT(*) FROM credential_delivery d WHERE d.exam_id = e.exam_id AND d.status = "failed") AS failed_count,
+            (SELECT COUNT(*) FROM credential_delivery d WHERE d.exam_id = e.exam_id AND d.email_type = "entry" AND d.status = "failed") AS failed_count,
             (SELECT COUNT(*) FROM exam_round r WHERE r.exam_id = e.exam_id AND r.status = "open") AS open_count
          FROM exam e
          JOIN exam_admin ea ON ea.exam_id = e.exam_id
@@ -42,7 +42,7 @@ try {
     $note = match ($view) {
         'open' => 'Showing exams with an open round.',
         'waiting' => 'Showing exams that still have a group without a time slot.',
-        'email' => 'Showing exams with a failed email.',
+        'email' => 'Showing exams with a failed entry email.',
         default => '',
     };
     $body = '';
@@ -51,7 +51,9 @@ try {
     }
     $body .= filter_bar('Status', ['all' => 'All', 'draft' => 'Draft', 'active' => 'Active', 'completed' => 'Completed'], $status);
     if ($rows === [] ) {
-        $body .= empty_state('You do not manage any exam yet.', 'New exam', app_url('admin/exam-new.php'));
+        $body .= ($admin['role'] ?? '') === 'prof'
+            ? empty_state('You do not manage any exam yet.', 'New exam', app_url('admin/exam-new.php'))
+            : empty_state('You do not manage any exam yet.');
     } elseif ($visible === []) {
         $body .= empty_state('No exam matches this filter.', 'Show all exams', app_url('admin/exams.php'));
     } else {
@@ -94,7 +96,9 @@ try {
         'title' => 'Exams',
         'subtitle' => 'Exams you can manage.',
         'nav' => 'exams',
-        'actions' => '<a class="btn btn-poly" href="' . e(app_url('admin/exam-new.php')) . '">New exam</a>',
+        'actions' => ($admin['role'] ?? '') === 'prof'
+            ? '<a class="btn btn-poly" href="' . e(app_url('admin/exam-new.php')) . '">New exam</a>'
+            : '',
     ], $body);
 } catch (Throwable $e) {
     error_log($e->__toString());

@@ -72,7 +72,7 @@ CREATE TABLE `exam` (
   `subject` VARCHAR(248) NOT NULL COMMENT 'Subject name.',
   `slot_length_min` INT NOT NULL COMMENT 'Length of each bookable slot in minutes.',
   `preference_limit` INT NOT NULL DEFAULT 3 COMMENT 'Maximum number of preferences a group may submit per round.',
-  `acceptance_mode` ENUM ('fcfs', 'sealed') NOT NULL DEFAULT 'fcfs' COMMENT 'fcfs is real-time acceptance: a group takes a still-available timeslot at submission time. sealed is later acceptance: preferences are held and assigned together after the round deadline.',
+  `acceptance_mode` ENUM ('fcfs', 'sealed') NOT NULL DEFAULT 'fcfs' COMMENT 'fcfs holds preferences and assigns them when the round ends, earliest submission first. sealed is reserved and is not assigned yet.',
   `email_message` LONGTEXT NULL DEFAULT '' COMMENT 'Optional note included in every entry email to students. Blank sends the entry code only.',
   `status` ENUM ('draft', 'active', 'completed') NOT NULL DEFAULT 'draft' COMMENT 'Overall lifecycle status of the exam.',
   `created_by_admin_username` VARCHAR(64) NOT NULL COMMENT 'Username of the admin who created the exam.',
@@ -92,8 +92,8 @@ CREATE TABLE `exam_round` (
   `exam_id` CHAR(36) NOT NULL COMMENT 'Exam to which the round belongs.',
   `round_index` INT NOT NULL COMMENT 'Round number starting at 1 within the exam.',
   `start_at` DATETIME NOT NULL COMMENT 'Timestamp when the round opens for preference submission.',
-  `deadline` DATETIME NOT NULL COMMENT 'End of the submission window. Real-time FCFS has already accepted timeslots before this instant. Sealed matching accepts only after this instant.',
-  `status` ENUM ('pending', 'open', 'closed', 'matched') NOT NULL DEFAULT 'closed' COMMENT 'Round status; pending -> open -> closed. Matched means every student group has an assignment. Under FCFS that can happen while the round is still open. Under sealed matching it happens at later acceptance.',
+  `deadline` DATETIME NOT NULL COMMENT 'End of the registration window. FCFS assigns after this instant, or when an admin runs it. A round that has not started can still be edited or removed.',
+  `status` ENUM ('pending', 'open', 'closed', 'matched') NOT NULL DEFAULT 'closed' COMMENT 'Round status; pending -> open -> closed. Matched means every group has an assignment. The schedule changes status when the open or deadline time is reached.',
   `closed_at` DATETIME COMMENT 'Timestamp when the round was closed and preferences were archived.',
   `created_by_admin_username` VARCHAR(64) NOT NULL COMMENT 'Username of the admin who opened the round.',
   CONSTRAINT `chk_round_time_range` CHECK (start_at < deadline),
@@ -130,21 +130,21 @@ CREATE TABLE `preference_submission` (
   `group_id` CHAR(36) NOT NULL COMMENT 'Project group represented by the submission.',
   `submitted_by_student_id` VARCHAR(32) NOT NULL COMMENT 'Student account that submitted the preferences.',
   `status` ENUM ('current', 'superseded') NOT NULL DEFAULT 'current' COMMENT 'Current is the latest submission; superseded means replaced by a later submission.',
-  `submitted_at` DATETIME NOT NULL DEFAULT (CURRENT_TIMESTAMP) COMMENT 'Submission timestamp. Under real-time FCFS this is the acceptance order: the earliest current submission takes the first of its choices that is still available. Under sealed matching this is only the preference time; acceptance happens later.'
+  `submitted_at` DATETIME NOT NULL DEFAULT (CURRENT_TIMESTAMP) COMMENT 'Submission timestamp. Late-accept FCFS serves earlier current submissions first. Equal timestamps are ordered with the match run seed. Sealed matching is not assigned yet.'
 );
 
 CREATE TABLE `preference_choice` (
   `choice_id` CHAR(36) PRIMARY KEY NOT NULL COMMENT 'UUID v7',
   `submission_id` CHAR(36) NOT NULL COMMENT 'Preference submission containing this choice.',
   `timeslot_id` CHAR(36) NOT NULL COMMENT 'Timeslot selected by the student group.',
-  `priority` INT NOT NULL COMMENT 'Preference priority; 1 is the highest priority. Real-time FCFS walks this order at submission and accepts the first available timeslot. Sealed matching keeps the order for later acceptance.'
+  `priority` INT NOT NULL COMMENT 'Preference priority; 1 is the highest priority. FCFS walks this order when the round is run and takes the first choice that is still free.'
 );
 
 CREATE TABLE `match_run` (
   `run_id` CHAR(36) PRIMARY KEY NOT NULL COMMENT 'UUID v7.',
   `round_id` CHAR(36) NOT NULL COMMENT 'Round processed by the matching execution.',
-  `algorithm` ENUM ('fcfs', 'sealed') NOT NULL DEFAULT 'fcfs' COMMENT 'fcfs audits a real-time acceptance. sealed is the later-acceptance batch and runs only at or after the round deadline.',
-  `random_seed` INT COMMENT 'Seed for reproducible sealed later-acceptance; NULL for real-time FCFS.',
+  `algorithm` ENUM ('fcfs', 'sealed') NOT NULL DEFAULT 'fcfs' COMMENT 'fcfs is late acceptance in submission order. sealed is stored for a later mode and is not run yet.',
+  `random_seed` INT COMMENT 'Seed used when two current submissions share submitted_at. The same seed and the same lists give the same order.',
   `started_at` DATETIME NOT NULL DEFAULT (CURRENT_TIMESTAMP) COMMENT 'Timestamp when matching started.',
   `completed_at` DATETIME COMMENT 'Timestamp when matching completed.',
   CONSTRAINT `chk_run_time` CHECK (completed_at IS NULL OR completed_at >= started_at)
@@ -156,22 +156,29 @@ CREATE TABLE `assignment` (
   `group_id` CHAR(36) NOT NULL COMMENT 'Project group assigned.',
   `timeslot_id` CHAR(36) NOT NULL COMMENT 'Timeslot occupied by the assignment. Overlap with other timeslots does not occupy those other rows.',
   `selected_choice_id` CHAR(36) COMMENT 'Preference choice selected by acceptance. NULL for manual assignments.',
-  `run_id` CHAR(36) COMMENT 'NULL for real-time FCFS and for manual assignments. Required when source is sealed, because that acceptance happens later in a match run.',
-  `source` ENUM ('fcfs', 'sealed', 'manual') NOT NULL DEFAULT 'fcfs' COMMENT 'fcfs is real-time acceptance at submission. sealed is later acceptance by a match run. manual is an admin override.',
-  `accepted_at` DATETIME NOT NULL DEFAULT (CURRENT_TIMESTAMP) COMMENT 'When the timeslot was accepted. For FCFS this is the submission instant. For sealed matching this is the later batch-acceptance time.',
+  `run_id` CHAR(36) COMMENT 'Match run that wrote this row. NULL for a manual assignment.',
+  `source` ENUM ('fcfs', 'sealed', 'manual') NOT NULL DEFAULT 'fcfs' COMMENT 'fcfs is late acceptance by a match run. sealed is reserved. manual is an admin assignment or move.',
+  `accepted_at` DATETIME NOT NULL DEFAULT (CURRENT_TIMESTAMP) COMMENT 'When the timeslot was given. For FCFS this is the match run, not the submission instant.',
   `assigned_by_admin_username` VARCHAR(64) COMMENT 'Username of the admin who made a manual assignment; NULL for automatic matching.'
 );
 
 CREATE TABLE `credential_delivery` (
   `delivery_id` CHAR(36) PRIMARY KEY COMMENT 'UUID v7',
-  `student_id` VARCHAR(32) NOT NULL COMMENT 'Student account receiving the credentials.',
-  `exam_id` CHAR(36) NOT NULL COMMENT 'exam associated with the credentials.',
-  `requested_by_admin_username` VARCHAR(64) COMMENT 'Username of the admin who requested the resend or download.',
+  `email_type` ENUM ('entry', 'result', 'time_change', 'admin_account') NOT NULL COMMENT 'Which message was sent. Only entry with sent or downloaded counts as the entry code already sent.',
+  `student_id` VARCHAR(32) NULL COMMENT 'Student receiving the email. Null for admin_account.',
+  `exam_id` CHAR(36) NULL COMMENT 'Exam of the student email. Null for admin_account.',
+  `recipient_admin_username` VARCHAR(64) NULL COMMENT 'Admin account that receives an admin_account email. Null for student emails.',
+  `requested_by_admin_username` VARCHAR(64) NULL COMMENT 'Admin who requested the send or download. Null only for a result email sent by the system. For admin_account this is the professor who created the account.',
   `status` ENUM ('pending', 'sent', 'failed', 'downloaded') NOT NULL DEFAULT 'pending' COMMENT 'Delivery or download result.',
   `requested_at` DATETIME NOT NULL DEFAULT (CURRENT_TIMESTAMP) COMMENT 'Timestamp when delivery was requested.',
   `completed_at` DATETIME COMMENT 'Timestamp when delivery, failure handling, or download completed.',
   `error_message` VARCHAR(1024) COMMENT 'Delivery failure reason; NULL when successful.',
-  CONSTRAINT `chk_delivery_time` CHECK (completed_at IS NULL OR completed_at >= requested_at)
+  CONSTRAINT `chk_delivery_time` CHECK (completed_at IS NULL OR completed_at >= requested_at),
+  CONSTRAINT `chk_delivery_party` CHECK (
+    (email_type = 'admin_account' AND student_id IS NULL AND exam_id IS NULL AND recipient_admin_username IS NOT NULL)
+    OR (email_type <> 'admin_account' AND student_id IS NOT NULL AND exam_id IS NOT NULL AND recipient_admin_username IS NULL)
+  ),
+  CONSTRAINT `chk_delivery_requester` CHECK (requested_by_admin_username IS NOT NULL OR email_type = 'result')
 );
 
 CREATE TABLE `audit_event` (
@@ -243,6 +250,10 @@ CREATE INDEX `idx_assignment_run` ON `assignment` (`run_id`);
 
 CREATE INDEX `idx_delivery_student_exam` ON `credential_delivery` (`student_id`, `exam_id`, `requested_at`);
 
+CREATE INDEX `idx_delivery_type_status` ON `credential_delivery` (`exam_id`, `student_id`, `email_type`, `status`);
+
+CREATE INDEX `idx_delivery_type_requested` ON `credential_delivery` (`email_type`, `requested_at`);
+
 CREATE INDEX `idx_delivery_status` ON `credential_delivery` (`status`);
 
 CREATE INDEX `idx_audit_exam` ON `audit_event` (`exam_id`, `event_at`);
@@ -259,9 +270,9 @@ ALTER TABLE `exam_round` COMMENT = 'An exam can have multiple rounds for prefere
 
 ALTER TABLE `exam_timeslot` COMMENT = 'Bookable timeslot for one exam. Several timeslots may share the same clock time or overlap; each row is an independent seat. There is no unique key on (exam_id, start_at, end_at).';
 
-ALTER TABLE `assignment` COMMENT = 'One project group accepted onto one timeslot. Real-time FCFS inserts this row at submission. Sealed matching inserts it later, when the match run accepts the held preferences. A timeslot row has at most one assignment; another timeslot at the same clock time is a separate seat.';
+ALTER TABLE `assignment` COMMENT = 'One project group on one timeslot. Late-accept FCFS inserts this row when the round is run. A manual assign, move, or swap updates it. A timeslot row has at most one assignment; another timeslot at the same clock time is a separate seat.';
 
-ALTER TABLE `credential_delivery` COMMENT = 'Record whether the student''s login information or exam credentials have been sent or downloaded.';
+ALTER TABLE `credential_delivery` COMMENT = 'One send or download of a student email or a new admin password. Entry, result, time change, and admin account are different email_type values.';
 
 ALTER TABLE `audit_event` COMMENT = 'Log of all administrative and matching events.';
 
@@ -318,6 +329,8 @@ ALTER TABLE `credential_delivery` ADD CONSTRAINT `fk_delivery_student_exam` FORE
 ALTER TABLE `credential_delivery` ADD CONSTRAINT `fk_delivery_exam` FOREIGN KEY (`exam_id`) REFERENCES `exam` (`exam_id`) ON DELETE CASCADE ON UPDATE CASCADE;
 
 ALTER TABLE `credential_delivery` ADD CONSTRAINT `fk_delivery_admin` FOREIGN KEY (`requested_by_admin_username`) REFERENCES `admin_user` (`username`) ON DELETE RESTRICT ON UPDATE CASCADE;
+
+ALTER TABLE `credential_delivery` ADD CONSTRAINT `fk_delivery_recipient` FOREIGN KEY (`recipient_admin_username`) REFERENCES `admin_user` (`username`) ON DELETE RESTRICT ON UPDATE CASCADE;
 
 ALTER TABLE `audit_event` ADD CONSTRAINT `fk_audit_exam` FOREIGN KEY (`exam_id`) REFERENCES `exam` (`exam_id`) ON DELETE CASCADE ON UPDATE CASCADE;
 

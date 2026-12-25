@@ -112,6 +112,7 @@ function breadcrumb_html(array $crumbs): string
 
 function render_admin(array $admin, array $page, string $body): void
 {
+    catch_up_due_rounds();
     header('Content-Type: text/html; charset=utf-8');
     $active = (string) ($page['nav'] ?? '');
     $exam = $page['exam'] ?? null;
@@ -142,6 +143,7 @@ function render_admin(array $admin, array $page, string $body): void
     ];
     if (($admin['role'] ?? '') === 'prof') {
         $links['admins'] = ['Admins', 'admin/admins.php', 'fa-solid fa-user-gear'];
+        $links['account-mail'] = ['Password emails', 'admin/account-mail.php', 'fa-solid fa-envelope'];
     }
     foreach ($links as $key => [$label, $path, $icon]) {
         $class = $key === $active ? ' class="is-current"' : '';

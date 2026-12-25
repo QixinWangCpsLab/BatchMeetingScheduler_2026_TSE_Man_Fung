@@ -29,6 +29,31 @@ try {
         json_out(slot_choices_payload($exam, $group));
     }
 
+    if (($_GET['ajax'] ?? '') === 'partners') {
+        $groupId = (string) ($_GET['group'] ?? '');
+        $group = db_one('SELECT display_name FROM project_group WHERE group_id = ? AND exam_id = ?', [$groupId, $examId]);
+        if ($group === null) {
+            json_out(['ok' => false, 'message' => 'That group was not found.'], 404);
+        }
+        $numbers = slot_number_map($examId);
+        $rows = [];
+        foreach (db_all(
+            'SELECT g.group_id, g.display_name, t.start_at, a.timeslot_id
+             FROM assignment a
+             JOIN project_group g ON g.group_id = a.group_id
+             JOIN exam_timeslot t ON t.timeslot_id = a.timeslot_id
+             WHERE g.exam_id = ? AND g.group_id <> ?
+             ORDER BY g.display_name ASC',
+            [$examId, $groupId]
+        ) as $row) {
+            $rows[] = [
+                'id' => (string) $row['group_id'],
+                'name' => (string) $row['display_name'],
+                'seat' => slot_phrase((string) $row['start_at'], (int) ($numbers[$row['timeslot_id']] ?? 0), '—'),
+            ];
+        }
+        json_out(['ok' => true, 'group' => (string) $group['display_name'], 'rows' => $rows]);
+    }
     if (($_GET['ajax'] ?? '') === 'assigned') {
         json_out(assigned_payload($exam, $completed, $detailUrl));
     }
@@ -48,6 +73,8 @@ try {
             $result = move_group_action($admin, $groupId, post_str('timeslot_id'));
         } elseif ($action === 'clear_group') {
             $result = clear_group_action($admin, $groupId);
+        } elseif ($action === 'swap_groups') {
+            $result = swap_groups_action($admin, $groupId, post_str('other_group_id'));
         } else {
             $result = ['ok' => false, 'message' => 'That action is not available.'];
         }
@@ -74,6 +101,11 @@ try {
     $body .= '<input type="hidden" name="group_id" id="clear-group" value="">';
     $body .= '<p id="clear-text"></p>';
     $body .= modal_end('Clear time slot', true);
+    $body .= modal_start('swap-modal', 'Swap two groups', 'swap_groups', ['exam_id' => $examId]);
+    $body .= '<input type="hidden" name="group_id" id="swap-group" value="">';
+    $body .= '<p id="swap-text"></p>';
+    $body .= '<div id="swap-choices"></div>';
+    $body .= modal_end('Swap time slots');
     $body .= detail_canvas('Result');
     $clearId = (string) ($_GET['clear'] ?? '');
     $clearName = '';
@@ -196,16 +228,57 @@ try {
             document.getElementById("clear-group").value = groupId;
             const who = name || "This group";
             document.getElementById("clear-modal-title").textContent = "Clear the time slot for " + who;
-            document.getElementById("clear-text").textContent = boot.fcfsOpen
-                ? "Clearing this seat puts the group back in the waiting list. This time slot can be taken immediately by another group."
-                : "Clear the time slot for " + who + ". The group returns to the waiting list.";
+            document.getElementById("clear-text").textContent = "Clear the time slot for " + who + ". The group returns to the waiting list. No email is sent.";
             bootstrap.Modal.getOrCreateInstance(document.getElementById("clear-modal")).show();
+        }
+        function openSwap(groupId, name) {
+            document.getElementById("swap-group").value = groupId;
+            const url = new URL(boot.url, location.href);
+            url.searchParams.set("ajax", "partners");
+            url.searchParams.set("group", groupId);
+            fetch(url, { headers: { Accept: "application/json", "X-Requested-With": "fetch" } })
+                .then(function (response) { return response.json(); })
+                .then(function (data) {
+                    const box = document.getElementById("swap-choices");
+                    box.replaceChildren();
+                    const who = name || data.group || "This group";
+                    document.getElementById("swap-modal-title").textContent = "Swap " + who;
+                    const submit = document.querySelector("#swap-modal button[type=submit]");
+                    if (!data.ok || !data.rows || data.rows.length === 0) {
+                        const note = document.createElement("p");
+                        note.textContent = "Another group needs a time slot before you can swap.";
+                        box.appendChild(note);
+                        submit.disabled = true;
+                        bootstrap.Modal.getOrCreateInstance(document.getElementById("swap-modal")).show();
+                        return;
+                    }
+                    document.getElementById("swap-text").textContent = "Both groups are emailed about the new time. Their current time slots are exchanged.";
+                    data.rows.forEach(function (row) {
+                        const label = document.createElement("label");
+                        label.className = "choice-line";
+                        const input = document.createElement("input");
+                        input.type = "radio";
+                        input.name = "other_group_id";
+                        input.value = row.id;
+                        input.addEventListener("change", function () { submit.disabled = false; });
+                        label.appendChild(input);
+                        label.appendChild(document.createTextNode(" " + row.name + " · " + row.seat));
+                        box.appendChild(label);
+                    });
+                    submit.disabled = true;
+                    bootstrap.Modal.getOrCreateInstance(document.getElementById("swap-modal")).show();
+                })
+                .catch(function () {
+                    toast("Not saved. Check the connection and try again.", "danger");
+                });
         }
         document.addEventListener("click", function (event) {
             const move = event.target.closest(".move-open");
             if (move) { openMove(move.dataset.group || ""); return; }
             const clear = event.target.closest(".clear-open");
-            if (clear) { openClear(clear.dataset.group || "", clear.dataset.name || ""); }
+            if (clear) { openClear(clear.dataset.group || "", clear.dataset.name || ""); return; }
+            const swap = event.target.closest(".swap-open");
+            if (swap) { openSwap(swap.dataset.group || "", swap.dataset.name || ""); }
         });
         if (boot.move) { openMove(boot.move); }
         if (boot.assign) { openMove(boot.assign); }
@@ -228,7 +301,7 @@ try {
 function assignment_intro_html(array $exam): string
 {
     if ($exam['acceptance_mode'] !== 'sealed') {
-        return '<p>These time slots were taken when the groups submitted. You can still move a group.</p>';
+        return '<p>Lists are assigned when a round closes, earliest list first. You can still assign, move, or swap a group.</p>';
     }
     $accepted = db_one(
         'SELECT m.completed_at
@@ -240,20 +313,9 @@ function assignment_intro_html(array $exam): string
         [$exam['exam_id']]
     );
     if ($accepted !== null) {
-        return '<p>Accepted on ' . e(hk_short((string) $accepted['completed_at'])) . '.</p>';
+        return '<p>Later acceptance ran on ' . e(hk_short((string) $accepted['completed_at'])) . '. New runs are not available.</p>';
     }
-    $round = db_one(
-        'SELECT round_id, deadline, status FROM exam_round
-         WHERE exam_id = ? AND deadline <= ? AND status <> "matched"
-         ORDER BY round_index DESC LIMIT 1',
-        [$exam['exam_id'], hk_now()->format('Y-m-d H:i:s')]
-    );
-    $html = '<p>Lists are saved. Time slots appear here after you accept them.</p>';
-    if ($round !== null) {
-        $href = app_url('admin/exam-rounds.php?exam=' . rawurlencode((string) $exam['exam_id']) . '&accept=' . rawurlencode((string) $round['round_id']));
-        $html .= '<p><a class="btn btn-poly" href="' . e($href) . '">Accept now</a></p>';
-    }
-    return $html;
+    return '<p>Later acceptance is not available yet. You can still assign, move, or swap a group by hand.</p>';
 }
 
 function choice_map(string $examId): array
@@ -342,6 +404,7 @@ function assigned_payload(array $exam, bool $completed, string $detailUrl): arra
         $actions = '';
         if (!$completed) {
             $actions = '<button type="button" class="btn btn-link move-open" data-group="' . e($groupId) . '" data-name="' . e($row['display_name']) . '">Move</button>'
+                . '<button type="button" class="btn btn-link swap-open" data-group="' . e($groupId) . '" data-name="' . e($row['display_name']) . '">Swap</button>'
                 . '<button type="button" class="btn btn-link text-danger clear-open" data-group="' . e($groupId) . '" data-name="' . e($row['display_name']) . '">Clear</button>';
         }
         $built[] = [
@@ -491,6 +554,7 @@ function assignment_detail_html(array $exam, array $group, bool $completed): str
         $html .= '<p>By ' . e($seat['admin_name'] ?: 'System') . '</p>';
         if (!$completed) {
             $html .= '<button type="button" class="btn btn-outline-secondary move-open" data-group="' . e($groupId) . '" data-name="' . e($group['display_name']) . '">Move</button> ';
+            $html .= '<button type="button" class="btn btn-outline-secondary swap-open" data-group="' . e($groupId) . '" data-name="' . e($group['display_name']) . '">Swap</button> ';
             $html .= '<button type="button" class="btn btn-outline-secondary text-danger clear-open" data-group="' . e($groupId) . '" data-name="' . e($group['display_name']) . '">Clear</button>';
         }
         $html .= reference_line((string) $seat['assignment_id']);

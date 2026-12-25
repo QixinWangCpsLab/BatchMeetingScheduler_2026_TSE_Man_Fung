@@ -23,7 +23,7 @@ function app_base(): string
         $base = rtrim(substr($webRoot, strlen($docRoot)), '/');
         return $base;
     }
-    $env = trim(str_replace('\\', '/', (string) getenv('ROOT_PATH')));
+    $env = trim(str_replace('\\', '/', env_var('ROOT_PATH')));
     $base = rtrim($env, '/');
     return $base;
 }
@@ -279,7 +279,7 @@ function sign_out_form(): string
 
 function root_url(): string
 {
-    $url = trim((string) getenv('ROOT_URL'));
+    $url = trim(env_var('ROOT_URL'));
     if ($url !== '') {
         return rtrim($url, '/');
     }

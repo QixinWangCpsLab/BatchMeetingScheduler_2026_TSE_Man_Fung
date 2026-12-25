@@ -23,7 +23,7 @@ try {
     $failedMail = (int) db_value(
         'SELECT COUNT(*) FROM credential_delivery d
          JOIN exam_admin ea ON ea.exam_id = d.exam_id
-         WHERE ea.admin_username = ? AND d.status = "failed"',
+         WHERE ea.admin_username = ? AND d.email_type = "entry" AND d.status = "failed"',
         [$username]
     );
 
@@ -31,7 +31,7 @@ try {
         ['count' => $examCount, 'label' => $examCount === 0 ? 'Create an exam' : 'Exams you manage', 'href' => app_url('admin/exams.php')],
         ['count' => $openRounds, 'label' => $openRounds === 0 ? 'No round is open' : 'Open rounds', 'href' => app_url('admin/exams.php?view=open')],
         ['count' => $waiting, 'label' => $waiting === 0 ? 'Everyone has a time' : 'Groups still waiting', 'href' => app_url('admin/exams.php?view=waiting')],
-        ['count' => $failedMail, 'label' => $failedMail === 0 ? 'No failed email' : 'Email problems', 'href' => app_url('admin/exams.php?view=email')],
+        ['count' => $failedMail, 'label' => $failedMail === 0 ? 'No failed entry email' : 'Failed entry emails', 'href' => app_url('admin/exams.php?view=email')],
     ]);
 
     $items = [];
@@ -59,47 +59,19 @@ try {
             'href' => app_url('admin/exam-rounds.php?exam=' . rawurlencode((string) $round['exam_id'])),
         ];
     }
-    $sealed = db_all(
-        'SELECT e.exam_id, e.title,
-                (SELECT COUNT(*)
-                 FROM project_group g
-                 LEFT JOIN assignment a ON a.group_id = g.group_id
-                 WHERE g.exam_id = e.exam_id AND a.assignment_id IS NULL) AS waiting_count
-         FROM exam e
-         JOIN exam_admin ea ON ea.exam_id = e.exam_id
-         WHERE ea.admin_username = ? AND e.acceptance_mode = "sealed" AND e.status = "active"
-         ORDER BY waiting_count DESC',
-        [$username]
-    );
-    foreach ($sealed as $row) {
-        $count = (int) $row['waiting_count'];
-        if ($count < 1) {
-            continue;
-        }
-        $acceptRound = sealed_accept_round((string) $row['exam_id']);
-        if ($acceptRound === null) {
-            continue;
-        }
-        $items[] = [
-            'exam' => (string) $row['title'],
-            'text' => $count . ' groups are waiting for later acceptance',
-            'label' => 'Accept now',
-            'href' => app_url('admin/exam-rounds.php?exam=' . rawurlencode((string) $row['exam_id']) . '&accept=' . rawurlencode((string) $acceptRound['round_id'])),
-        ];
-    }
     $mail = db_all(
         'SELECT e.exam_id, e.title, COUNT(*) AS failed_count
          FROM credential_delivery d
          JOIN exam e ON e.exam_id = d.exam_id
          JOIN exam_admin ea ON ea.exam_id = e.exam_id
-         WHERE ea.admin_username = ? AND d.status = "failed"
+         WHERE ea.admin_username = ? AND d.email_type = "entry" AND d.status = "failed"
          GROUP BY e.exam_id, e.title',
         [$username]
     );
     foreach ($mail as $row) {
         $items[] = [
             'exam' => (string) $row['title'],
-            'text' => (int) $row['failed_count'] . ' invitation emails failed',
+            'text' => (int) $row['failed_count'] . ' entry emails failed',
             'label' => 'Review email',
             'href' => app_url('admin/exam-deliveries.php?exam=' . rawurlencode((string) $row['exam_id']) . '&filter=failed'),
         ];
@@ -128,7 +100,7 @@ try {
          WHERE ea.admin_username = ?
            AND NOT EXISTS (
                 SELECT 1 FROM credential_delivery d
-                WHERE d.exam_id = s.exam_id AND d.student_id = s.student_id AND d.status IN ("sent", "downloaded")
+                WHERE d.exam_id = s.exam_id AND d.student_id = s.student_id AND d.email_type = "entry" AND d.status IN ("sent", "downloaded")
            )
          GROUP BY e.exam_id, e.title',
         [$username]
@@ -177,7 +149,9 @@ try {
     }
     $body .= '</section></div>';
 
-    $actions = '<a class="btn btn-poly" href="' . e(app_url('admin/exam-new.php')) . '">New exam</a>';
+    $actions = ($admin['role'] ?? '') === 'prof'
+        ? '<a class="btn btn-poly" href="' . e(app_url('admin/exam-new.php')) . '">New exam</a>'
+        : '';
     render_admin($admin, [
         'title' => 'Dashboard',
         'subtitle' => 'What needs you across the exams you manage.',

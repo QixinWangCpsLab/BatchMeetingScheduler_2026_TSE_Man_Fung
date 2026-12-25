@@ -238,8 +238,7 @@ function require_exam(array $admin, string $examId): array
 
 function can_grant_access(array $admin, array $exam): bool
 {
-    return ($admin['role'] ?? '') === 'prof'
-        || ($exam['created_by_admin_username'] ?? '') === ($admin['username'] ?? '');
+    return ($admin['role'] ?? '') === 'prof';
 }
 
 function require_post_csrf(): void

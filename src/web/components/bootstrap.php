@@ -18,6 +18,7 @@ if (!headers_sent()) {
 
 ob_start();
 
+require_once dirname(__DIR__) . '/env_var/load.php';
 require_once __DIR__ . '/session.php';
 require_once __DIR__ . '/db.php';
 require_once __DIR__ . '/http.php';
@@ -35,7 +36,11 @@ require_once dirname(__DIR__) . '/excel/import.php';
 require_once dirname(__DIR__) . '/excel/credentials.php';
 require_once dirname(__DIR__) . '/excel/roster.php';
 require_once dirname(__DIR__) . '/email/mailer.php';
+require_once dirname(__DIR__) . '/email/notify.php';
 require_once dirname(__DIR__) . '/email/send.php';
+require_once dirname(__DIR__) . '/algo/fcfs.php';
+require_once dirname(__DIR__) . '/algo/sealed.php';
+require_once dirname(__DIR__) . '/timer/jobs.php';
 require_once __DIR__ . '/exam_actions.php';
 require_once dirname(__DIR__) . '/email/message.php';
 require_once __DIR__ . '/layout.php';

@@ -26,8 +26,17 @@ try {
             flash('This exam is already set up.', 'success');
             redirect_to('admin/exam.php?exam=' . rawurlencode($examId));
         }
-    } elseif ($step !== 1) {
-        redirect_to('admin/exam-new.php?step=1');
+    } else {
+        if (($admin['role'] ?? '') !== 'prof') {
+            if (wants_json()) {
+                json_out(['ok' => false, 'message' => 'Only a professor can create an exam.'], 403);
+            }
+            flash('Only a professor can create an exam.', 'danger');
+            redirect_to('admin/exams.php');
+        }
+        if ($step !== 1) {
+            redirect_to('admin/exam-new.php?step=1');
+        }
     }
 
     if (($_GET['ajax'] ?? '') === 'check') {
@@ -42,6 +51,9 @@ try {
         json_out(['ok' => $clash === null, 'message' => $clash === null ? 'Students can use this code.' : 'That entry code is already used.']);
     }
     if (($_GET['ajax'] ?? '') === 'admins') {
+        if (!can_grant_access($admin, $exam ?? [])) {
+            json_out(['ok' => false, 'message' => 'Only a professor can add another admin.'], 403);
+        }
         if ($exam === null) {
             json_out(['ok' => true, 'rows' => []]);
         }
@@ -266,10 +278,6 @@ try {
     $body .= '</ol>';
 
     if ($step === 1) {
-        $lockedMode = false;
-        if ($exam !== null) {
-            $lockedMode = (int) db_value('SELECT COUNT(*) FROM preference_submission ps JOIN exam_round r ON r.round_id = ps.round_id WHERE r.exam_id = ?', [$examId]) > 0;
-        }
         $mode = (string) ($exam['acceptance_mode'] ?? 'fcfs');
         $body .= '<form class="js-form" method="post" action="' . e(request_path()) . '">';
         $body .= csrf_input() . '<input type="hidden" name="action" value="step1"><input type="hidden" name="exam_id" value="' . e($examId) . '">';
@@ -279,18 +287,14 @@ try {
         $body .= text_field('slot_length_min', 'Length of one time slot', (string) ($exam['slot_length_min'] ?? '15'), ['type' => 'number', 'min' => '1', 'required' => true, 'help' => 'Minutes.']);
         $body .= '<p id="slot-length-note" class="plan-note">' . e(((int) ($exam['slot_length_min'] ?? 15)) > 0 ? 'Each group sits for ' . (int) ($exam['slot_length_min'] ?? 15) . ' minutes' : '') . '</p>';
         $body .= text_field('preference_limit', 'Choices a group can list', (string) ($exam['preference_limit'] ?? '3'), ['type' => 'number', 'min' => '1', 'required' => true]);
-        $body .= '<fieldset class="mb-3"><legend class="form-label">How a time slot is taken</legend><div class="choice-row">';
-        foreach (['fcfs' => ['First come, first served', 'A group takes the first free time slot on its list at the moment it submits.'], 'sealed' => ['Later acceptance', 'Groups submit a list. Nobody is given a time slot until you accept them after the deadline.']] as $value => [$label, $copy]) {
-            $checked = $mode === $value ? ' checked' : '';
-            $disabled = $lockedMode ? ' disabled' : '';
-            $body .= '<label class="choice-card"><input type="radio" name="acceptance_mode" value="' . e($value) . '"' . $checked . $disabled . ' data-initial="' . ($mode === $value ? '1' : '0') . '"> <span class="choice-title">' . e($label) . '</span><p>' . e($copy) . '</p></label>';
+        if ($mode === 'sealed') {
+            $body .= '<input type="hidden" name="acceptance_mode" value="sealed">';
+            $body .= '<p class="form-text">Later acceptance is not available yet. This draft keeps that setting, and no time slots are assigned from the lists.</p>';
+        } else {
+            $body .= '<fieldset class="mb-3"><legend class="form-label">How a time slot is taken</legend><div class="choice-row">';
+            $body .= '<label class="choice-card"><input type="radio" name="acceptance_mode" value="fcfs" checked> <span class="choice-title">First come, first served</span><p>Groups submit a list. Time slots are assigned when the round closes, earliest list first.</p></label>';
+            $body .= '</div></fieldset>';
         }
-        $body .= '</div>';
-        if ($lockedMode) {
-            $body .= '<input type="hidden" name="acceptance_mode" value="' . e($mode) . '">';
-            $body .= '<p class="form-text">Groups have already submitted choices, so this cannot change.</p>';
-        }
-        $body .= '</fieldset>';
         $body .= '<div class="d-flex gap-2"><button class="btn btn-outline-secondary" name="go" value="stay" type="submit">Save draft</button><button class="btn btn-poly" name="go" value="next" type="submit">Next</button></div></form>';
         $body .= '<script>document.getElementById("exam_code")?.setAttribute("data-live-check", location.pathname + location.search);</script>';
     }
@@ -478,21 +482,26 @@ try {
     }
 
     if ($step === 5 && $exam !== null) {
+        $canGrant = can_grant_access($admin, $exam);
         $access = db_all(
             'SELECT u.username, u.display_name, u.role FROM exam_admin ea JOIN admin_user u ON u.username = ea.admin_username WHERE ea.exam_id = ? ORDER BY u.display_name',
             [$examId]
         );
-        $body .= '<form class="admin-suggest mb-3" id="admin-search-form" autocomplete="off">';
-        $body .= '<label class="form-label" for="admin-q">Add an admin</label>';
-        $body .= '<input class="form-control" id="admin-q" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="admin-results" placeholder="Name or username" autocomplete="off">';
-        $body .= '<div id="admin-results" class="admin-suggest-list" role="listbox" hidden></div></form>';
+        if ($canGrant) {
+            $body .= '<form class="admin-suggest mb-3" id="admin-search-form" autocomplete="off">';
+            $body .= '<label class="form-label" for="admin-q">Add an admin</label>';
+            $body .= '<input class="form-control" id="admin-q" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="admin-results" placeholder="Name or username" autocomplete="off">';
+            $body .= '<div id="admin-results" class="admin-suggest-list" role="listbox" hidden></div></form>';
+        } else {
+            $body .= '<p>Only a professor can add or remove an admin.</p>';
+        }
         $body .= '<ul class="attention-list">';
         foreach ($access as $row) {
             $body .= '<li><span>' . e($row['display_name']) . ' · ' . e($row['username']) . ' · ' . e(role_label((string) $row['role'])) . '</span>';
-            if ($row['username'] !== $exam['created_by_admin_username']) {
-                $body .= '<form class="js-form" method="post">' . csrf_input() . '<input type="hidden" name="action" value="revoke"><input type="hidden" name="exam_id" value="' . e($examId) . '"><input type="hidden" name="username" value="' . e($row['username']) . '"><button class="btn btn-link text-danger" type="submit">Remove</button></form>';
-            } else {
+            if ($row['username'] === $exam['created_by_admin_username']) {
                 $body .= '<span class="form-text">The person who created this exam must keep access.</span>';
+            } elseif ($canGrant) {
+                $body .= '<form class="js-form" method="post">' . csrf_input() . '<input type="hidden" name="action" value="revoke"><input type="hidden" name="exam_id" value="' . e($examId) . '"><input type="hidden" name="username" value="' . e($row['username']) . '"><button class="btn btn-link text-danger" type="submit">Remove</button></form>';
             }
             $body .= '</li>';
         }
@@ -506,10 +515,12 @@ try {
         }
         $body .= '<div class="form-check mb-3"><input class="form-check-input" type="checkbox" name="open_now" id="open_now" value="1"><label class="form-check-label" for="open_now">Open round 1 now</label></div>';
         $body .= '<div class="d-flex gap-2"><a class="btn btn-outline-secondary" href="' . e(app_url(wizard_url($examId, 4))) . '">Back</a><button class="btn btn-poly" type="submit">Finish</button></div></form>';
-        $searchBoot = json_encode([
-            'csrf' => csrf_input() . '<input type="hidden" name="action" value="grant"><input type="hidden" name="exam_id" value="' . e($examId) . '">',
-        ], JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT);
-        $body .= '<script>document.addEventListener("DOMContentLoaded", function () { if (window.bindAdminSuggest) { window.bindAdminSuggest(' . $searchBoot . '); } });</script>';
+        if ($canGrant) {
+            $searchBoot = json_encode([
+                'csrf' => csrf_input() . '<input type="hidden" name="action" value="grant"><input type="hidden" name="exam_id" value="' . e($examId) . '">',
+            ], JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT);
+            $body .= '<script>document.addEventListener("DOMContentLoaded", function () { if (window.bindAdminSuggest) { window.bindAdminSuggest(' . $searchBoot . '); } });</script>';
+        }
     }
 
     $slotMinutes = (int) ($exam['slot_length_min'] ?? 0);

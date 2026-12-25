@@ -49,8 +49,8 @@ function download_credentials(array $exam, string $adminUsername): array
                 );
                 db_exec(
                     'INSERT INTO credential_delivery
-                        (delivery_id, student_id, exam_id, requested_by_admin_username, status, requested_at, completed_at)
-                     VALUES (?, ?, ?, ?, "downloaded", ?, ?)',
+                        (delivery_id, email_type, student_id, exam_id, recipient_admin_username, requested_by_admin_username, status, requested_at, completed_at)
+                     VALUES (?, "entry", ?, ?, NULL, ?, "downloaded", ?, ?)',
                     [$row['delivery_id'], $row['student_id'], $exam['exam_id'], $adminUsername, $now, $now]
                 );
             }
