@@ -35,7 +35,7 @@ try {
         if ($group === null) {
             json_out(['ok' => false, 'message' => 'That group was not found.'], 404);
         }
-        $numbers = slot_number_map($examId);
+        $faces = slot_faces($examId);
         $rows = [];
         foreach (db_all(
             'SELECT g.group_id, g.display_name, t.start_at, a.timeslot_id
@@ -49,7 +49,7 @@ try {
             $rows[] = [
                 'id' => (string) $row['group_id'],
                 'name' => (string) $row['display_name'],
-                'seat' => slot_phrase((string) $row['start_at'], (int) ($numbers[$row['timeslot_id']] ?? 0), '—'),
+                'seat' => phrase_face((string) $row['start_at'], slot_face($faces, (string) $row['timeslot_id']), '—'),
             ];
         }
         json_out(['ok' => true, 'group' => (string) $group['display_name'], 'rows' => $rows]);
@@ -369,7 +369,7 @@ function assigned_payload(array $exam, bool $completed, string $detailUrl): arra
     $filter = one_of($query['filter'], ['all', 'first', 'later', 'absent', 'manual'], 'all');
     $choices = choice_map($examId);
     $members = member_map($examId);
-    $numbers = slot_number_map($examId);
+    $faces = slot_faces($examId);
     $rows = db_all(
         'SELECT a.assignment_id, a.group_id, a.timeslot_id, a.source, a.accepted_at, g.display_name,
                 t.start_at, u.display_name AS admin_name, pc.priority AS selected_priority
@@ -411,7 +411,7 @@ function assigned_payload(array $exam, bool $completed, string $detailUrl): arra
             'id' => $groupId,
             'group' => (string) $row['display_name'],
             'members' => member_brief($names),
-            'seat' => slot_phrase((string) $row['start_at'], (int) ($numbers[$row['timeslot_id']] ?? 0), '—'),
+            'seat' => phrase_face((string) $row['start_at'], slot_face($faces, (string) $row['timeslot_id']), '—'),
             'choice' => $phrase,
             'how' => source_badge((string) $row['source']),
             'when' => hk_full((string) $row['accepted_at']),
@@ -446,7 +446,7 @@ function waiting_payload(array $exam, bool $completed, string $detailUrl): array
     $query = table_query('ASC');
     $choices = choice_map($examId);
     $members = member_map($examId);
-    $numbers = slot_number_map($examId);
+    $faces = slot_faces($examId);
     $pending = $exam['acceptance_mode'] === 'sealed' && $choices['pending'];
     $groups = db_all(
         'SELECT g.group_id, g.display_name
@@ -468,7 +468,7 @@ function waiting_payload(array $exam, bool $completed, string $detailUrl): array
         $lines = '';
         foreach ($list as $choice) {
             $lines .= '<span class="choice-line">' . e(ordinal_choice((int) $choice['priority'])) . ': '
-                . e(slot_phrase((string) $choice['start_at'], (int) ($numbers[$choice['timeslot_id']] ?? 0), '—')) . '</span>';
+                . e(phrase_face((string) $choice['start_at'], slot_face($faces, (string) $choice['timeslot_id']), '—')) . '</span>';
         }
         $actions = '';
         if (!$completed) {
@@ -525,7 +525,7 @@ function assignment_detail_html(array $exam, array $group, bool $completed): str
     $groupId = (string) $group['group_id'];
     $names = member_map($examId)[$groupId] ?? [];
     $choices = choice_map($examId);
-    $numbers = slot_number_map($examId);
+    $faces = slot_faces($examId);
     $seat = db_one(
         'SELECT a.assignment_id, a.timeslot_id, a.source, a.accepted_at, a.selected_choice_id, t.start_at, u.display_name AS admin_name, pc.priority AS selected_priority
          FROM assignment a
@@ -548,7 +548,7 @@ function assignment_detail_html(array $exam, array $group, bool $completed): str
             (string) $seat['timeslot_id'],
             $choices['by_group'][$groupId] ?? []
         );
-        $html .= '<p>' . e(slot_phrase((string) $seat['start_at'], (int) ($numbers[$seat['timeslot_id']] ?? 0), '—')) . '</p>';
+        $html .= '<p>' . e(phrase_face((string) $seat['start_at'], slot_face($faces, (string) $seat['timeslot_id']), '—')) . '</p>';
         $html .= '<p>' . e($phrase) . '</p>';
         $html .= '<p>' . source_badge((string) $seat['source']) . ' · ' . e(hk_full((string) $seat['accepted_at'])) . '</p>';
         $html .= '<p>By ' . e($seat['admin_name'] ?: 'System') . '</p>';
@@ -569,25 +569,25 @@ function slot_choices_payload(array $exam, array $group): array
     $current = db_one('SELECT timeslot_id FROM assignment WHERE group_id = ?', [$groupId]);
     $currentId = (string) ($current['timeslot_id'] ?? '');
     $slots = db_all(
-        'SELECT timeslot_id, start_at, end_at, status
+        'SELECT timeslot_id, start_at, end_at, label, status
          FROM exam_timeslot
          WHERE exam_id = ? AND (status = "available" OR timeslot_id = ?)
-         ORDER BY start_at ASC, timeslot_id ASC',
+         ORDER BY start_at ASC, label ASC, timeslot_id ASC',
         [$examId, $currentId]
     );
-    $numbers = slot_number_map($examId);
+    $faces = slot_faces($examId);
     $choiceBySlot = [];
     foreach ((choice_map($examId)['by_group'][$groupId] ?? []) as $choice) {
         $choiceBySlot[(string) $choice['timeslot_id']] = (int) $choice['priority'];
     }
     $out = [];
     foreach ($slots as $slot) {
-        $number = (int) ($numbers[$slot['timeslot_id']] ?? 0);
+        $face = slot_face($faces, (string) $slot['timeslot_id']);
         $priority = $choiceBySlot[(string) $slot['timeslot_id']] ?? 0;
         $out[] = [
             'id' => (string) $slot['timeslot_id'],
-            'label' => hk_range((string) $slot['start_at'], (string) $slot['end_at']) . ', time slot ' . $number,
-            'confirm' => slot_phrase((string) $slot['start_at'], $number, 'this time slot'),
+            'label' => range_face((string) $slot['start_at'], (string) $slot['end_at'], $face),
+            'confirm' => phrase_face((string) $slot['start_at'], $face, 'this time slot'),
             'choice' => $priority > 0 ? 'Their ' . ordinal_choice($priority) : '',
             'current' => (string) $slot['timeslot_id'] === $currentId,
         ];

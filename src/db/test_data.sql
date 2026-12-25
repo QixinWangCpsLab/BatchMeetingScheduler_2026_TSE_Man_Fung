@@ -17,7 +17,7 @@
 -- COMP4431 Oral (Computer Networks) is first come, first served and still open.
 --   Round 1 opened 3 days ago and closes in 20 hours, so Needs attention says
 --   the round closes today or tomorrow. The oral day is 3 days from now.
---   Two chairs share 09:00 and both are taken: Group 1 (Frank, Grace) sits on
+--   Two chairs share 09:00, Room A and Room B, and both are taken: Group 1 (Frank, Grace) sits on
 --   its 1st choice, and Group 2 (Heidi, Ivan) sits on its 1st choice. An older
 --   Group 1 list is superseded. 09:15 and 09:30 are empty. Eve (22000001d)
 --   listed those two, then was moved by hand to 09:45, so the assignment says
@@ -34,7 +34,7 @@
 --   Round 1 started 10 days ago. The deadline was yesterday. The round is
 --   closed and not matched, and there is no assignment and no match run, so
 --   Accept now is available. The oral day is 5 days from now: two empty chairs
---   at 14:00, then 14:15 and 14:30. Group A (Nina, Oscar) listed 3 slots.
+--   at 14:00, Room A and Room B, then 14:15 and 14:30. Group A (Nina, Oscar) listed 3 slots.
 --   Group B (Peggy, Quinn) listed 2. Eve (22000001d) listed 2, which is why
 --   student sign-in asks which exam. Ruby (23000003d) has no list, so her
 --   waiting reason is "No choice yet". The other three groups are waiting for
@@ -201,18 +201,18 @@ VALUES
     (@round_sealed, @exam_sealed, 1, @sealed_start, @sealed_deadline, 'closed', @sealed_deadline, 'prof.demo'),
     (@round_draft, @exam_draft, 1, @draft_start, @draft_deadline, 'pending', NULL, 'ta.demo');
 
--- Two chairs share 09:00. Slot numbers follow timeslot_id order.
-INSERT INTO exam_timeslot (timeslot_id, exam_id, start_at, end_at, status) VALUES
-    ('01900001-0000-7000-8000-000000000101', @exam_fcfs, @t0900, @t0915, 'occupied'),
-    ('01900001-0000-7000-8000-000000000102', @exam_fcfs, @t0900, @t0915, 'occupied'),
-    ('01900001-0000-7000-8000-000000000103', @exam_fcfs, @t0915, @t0930, 'available'),
-    ('01900001-0000-7000-8000-000000000104', @exam_fcfs, @t0930, @t0945, 'available'),
-    ('01900001-0000-7000-8000-000000000105', @exam_fcfs, @t0945, @t1000, 'occupied'),
-    ('01900001-0000-7000-8000-000000000106', @exam_fcfs, @t1000, @t1015, 'available'),
-    ('01900002-0000-7000-8000-000000000201', @exam_sealed, @t1400, @t1415, 'available'),
-    ('01900002-0000-7000-8000-000000000202', @exam_sealed, @t1400, @t1415, 'available'),
-    ('01900002-0000-7000-8000-000000000203', @exam_sealed, @t1415, @t1430, 'available'),
-    ('01900002-0000-7000-8000-000000000204', @exam_sealed, @t1430, @t1445, 'available');
+-- Two chairs share 09:00. Room A is Group 1. Room B is Group 2.
+INSERT INTO exam_timeslot (timeslot_id, exam_id, start_at, end_at, label, status) VALUES
+    ('01900001-0000-7000-8000-000000000101', @exam_fcfs, @t0900, @t0915, 'Room A', 'occupied'),
+    ('01900001-0000-7000-8000-000000000102', @exam_fcfs, @t0900, @t0915, 'Room B', 'occupied'),
+    ('01900001-0000-7000-8000-000000000103', @exam_fcfs, @t0915, @t0930, '', 'available'),
+    ('01900001-0000-7000-8000-000000000104', @exam_fcfs, @t0930, @t0945, '', 'available'),
+    ('01900001-0000-7000-8000-000000000105', @exam_fcfs, @t0945, @t1000, '', 'occupied'),
+    ('01900001-0000-7000-8000-000000000106', @exam_fcfs, @t1000, @t1015, '', 'available'),
+    ('01900002-0000-7000-8000-000000000201', @exam_sealed, @t1400, @t1415, 'Room A', 'available'),
+    ('01900002-0000-7000-8000-000000000202', @exam_sealed, @t1400, @t1415, 'Room B', 'available'),
+    ('01900002-0000-7000-8000-000000000203', @exam_sealed, @t1415, @t1430, '', 'available'),
+    ('01900002-0000-7000-8000-000000000204', @exam_sealed, @t1430, @t1445, '', 'available');
 
 INSERT INTO student_account
     (student_id, exam_id, display_name, email, password_hash, is_active, last_login_at, created_at, updated_at, created_by_admin_username)

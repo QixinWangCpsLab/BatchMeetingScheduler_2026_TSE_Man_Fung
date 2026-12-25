@@ -191,7 +191,7 @@ try {
     if (!$mailReady) {
         $body .= '<div class="alert alert-warning" role="status">Email is not configured. Download the spreadsheet instead.</div>';
     }
-    $body .= '<p>Accounts on this page belong to this exam only. The same student ID can exist in another exam. Export roster lists every student, group, and time slot. Import that file into a later exam. Passwords stay as they are.</p>';
+    $body .= '<p>Accounts on this page belong to this exam only. The same student ID can exist in another exam. Export roster puts each session on its own sheet. A sheet lists only the students assigned to that session. Students with no time slot are on a sheet named No time slot. Passwords stay as they are.</p>';
     $body .= filter_bar('Students', [
         'all' => 'All',
         'never' => 'Has not signed in',

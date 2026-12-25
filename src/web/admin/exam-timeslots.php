@@ -26,10 +26,11 @@ try {
         if ($slot === null) {
             json_out(['ok' => false, 'message' => 'That time slot was not found.'], 404);
         }
-        $numbers = slot_number_map($examId);
-        $number = (int) ($numbers[$slot['timeslot_id']] ?? 0);
+        $face = slot_face(slot_faces($examId), (string) $slot['timeslot_id']);
         $used = timeslot_is_used((string) $slot['timeslot_id']);
-        $html = '<p>' . e(hk_range((string) $slot['start_at'], (string) $slot['end_at'])) . ', time slot ' . e((string) $number) . '</p>';
+        $sessionName = trim((string) ($slot['label'] ?? ''));
+        $html = '<p>' . e(range_face((string) $slot['start_at'], (string) $slot['end_at'], $face)) . '</p>';
+        $html .= '<p>Session: ' . e($sessionName === '' ? 'No session name' : $sessionName) . '</p>';
         $html .= '<p>' . slot_badge((string) $slot['status']) . '</p>';
         if ($slot['group_id'] !== null) {
             $names = array_map(
@@ -61,7 +62,7 @@ try {
             }
         }
         $html .= reference_line((string) $slot['timeslot_id']);
-        json_out(['ok' => true, 'title' => slot_phrase((string) $slot['start_at'], $number, 'Time slot'), 'html' => $html]);
+        json_out(['ok' => true, 'title' => phrase_face((string) $slot['start_at'], $face, 'Time slot'), 'html' => $html]);
     }
 
     if (($_GET['ajax'] ?? '') === 'rows') {
@@ -77,23 +78,24 @@ try {
         if ($query['search'] !== '') {
             $like = search_like($query['search']);
             $where .= ' AND (IFNULL(g.display_name, "") ' . sql_like()
+                . ' OR IFNULL(t.label, "") ' . sql_like()
                 . ' OR DATE_FORMAT(t.start_at, "%e %b %Y, %H:%i") ' . sql_like()
                 . ' OR DATE_FORMAT(t.start_at, "%H:%i") ' . sql_like()
                 . ' OR DATE_FORMAT(t.end_at, "%H:%i") ' . sql_like()
                 . ' OR t.start_at ' . sql_like() . ')';
-            array_push($params, $like, $like, $like, $like, $like);
+            array_push($params, $like, $like, $like, $like, $like, $like);
         }
         $sort = sort_sql($query['sort'], [
             'date' => 't.start_at',
             'time' => 't.start_at',
-            'slot' => 't.start_at',
+            'slot' => 't.label',
             'status' => 't.status',
             'group' => 'g.display_name',
             'accepted' => 'a.accepted_at',
             'how' => 'a.source',
         ], 't.start_at');
         $rows = db_all(
-            'SELECT t.timeslot_id, t.start_at, t.end_at, t.status,
+            'SELECT t.timeslot_id, t.start_at, t.end_at, t.label, t.status,
                     a.accepted_at, a.source, a.group_id, g.display_name AS group_name,
                     (SELECT COUNT(*) FROM preference_choice pc WHERE pc.timeslot_id = t.timeslot_id) AS choice_count
              FROM exam_timeslot t
@@ -103,7 +105,12 @@ try {
              ORDER BY ' . $sort . ' ' . $query['order'] . ', t.start_at ASC, t.timeslot_id ASC',
             $params
         );
-        $numbers = slot_number_map($examId);
+        $faces = slot_faces($examId);
+        $labelCounts = [];
+        foreach ($faces as $face) {
+            $key = mb_strtolower(trim((string) $face['label']));
+            $labelCounts[$key] = ($labelCounts[$key] ?? 0) + 1;
+        }
         $scheduleSource = $rows;
         usort($scheduleSource, static function (array $left, array $right): int {
             return [$left['start_at'], $left['timeslot_id']] <=> [$right['start_at'], $right['timeslot_id']];
@@ -112,11 +119,19 @@ try {
         $page = page_slice($rows, $query['offset'], $query['limit']);
         $mapped = [];
         foreach ($page['rows'] as $slot) {
-            $number = (int) ($numbers[$slot['timeslot_id']] ?? 0);
+            $face = slot_face($faces, (string) $slot['timeslot_id']);
+            $mark = slot_mark((string) ($slot['label'] ?? ''), (int) $face['number'], (int) $face['peers']);
             $used = (int) $slot['choice_count'] > 0 || $slot['group_id'] !== null;
             $seated = $slot['group_id'] !== null;
-            $label = hk_range((string) $slot['start_at'], (string) $slot['end_at']) . ', time slot ' . $number;
+            $label = range_face((string) $slot['start_at'], (string) $slot['end_at'], $face);
             $actions = '';
+            if (!$completed) {
+                $rawLabel = trim((string) ($slot['label'] ?? ''));
+                $count = (int) ($labelCounts[mb_strtolower($rawLabel)] ?? 1);
+                $actions .= '<button type="button" class="btn btn-link rename-session" data-id="'
+                    . e((string) $slot['timeslot_id']) . '" data-name="' . e($rawLabel) . '" data-count="'
+                    . e((string) $count) . '">Rename</button>';
+            }
             if (!$completed && !$seated) {
                 $actions .= '<button type="button" class="btn btn-link change-time" data-id="'
                     . e($slot['timeslot_id']) . '" data-label="' . e($label) . '" data-start="'
@@ -130,7 +145,7 @@ try {
                 'id' => (string) $slot['timeslot_id'],
                 'date' => hk_day((string) $slot['start_at']),
                 'time' => hk_clock((string) $slot['start_at'], (string) $slot['end_at']),
-                'slot' => (string) $number,
+                'slot' => $mark === '' ? '—' : $mark,
                 'status' => slot_badge((string) $slot['status']),
                 'group' => $slot['group_name'] !== null && $slot['group_name'] !== '' ? (string) $slot['group_name'] : 'Empty',
                 'accepted' => $slot['accepted_at'] ? hk_full((string) $slot['accepted_at']) : '—',
@@ -150,7 +165,7 @@ try {
         if ($any > 0) {
             $scheduleHtml = $scheduleSource === []
                 ? '<p>No time slots match this filter.</p>'
-                : timeslot_schedule_html($scheduleSource, $numbers, $detailUrl, $assignmentDetailUrl);
+                : timeslot_schedule_html($scheduleSource, $faces, $detailUrl, $assignmentDetailUrl);
         }
         json_out([
             'total' => $page['total'],
@@ -171,6 +186,12 @@ try {
             } else {
                 $result = replace_timeslot_action($admin, post_str('timeslot_id'), post_str('start_at'), post_str('end_at'));
             }
+        } elseif ($action === 'rename_session') {
+            if ($completed) {
+                $result = ['ok' => false, 'message' => 'This exam is completed.'];
+            } else {
+                $result = rename_session_action($admin, post_str('timeslot_id'), post_str('label'));
+            }
         } elseif ($action === 'remove_slot') {
             if ($completed) {
                 $result = ['ok' => false, 'message' => 'This exam is completed.'];
@@ -185,7 +206,7 @@ try {
 
     $filter = one_of((string) ($_GET['filter'] ?? 'all'), ['all', 'empty', 'occupied'], 'all');
     $body = chair_warning_html($examId);
-    $body .= '<p>Overlapping chairs stay as separate time slots. The schedule and the table use the same filter.</p>';
+    $body .= '<p>Seats at the same time stay separate. The session name tells them apart. Rename changes that name on every time of the session. The schedule and the table use the same filter.</p>';
     $body .= filter_bar('Time slots', [
         'all' => 'All time slots',
         'empty' => 'Empty only',
@@ -202,8 +223,10 @@ try {
         $body .= text_field('end_date', 'End date', '', ['id' => 'end_date', 'type' => 'date']);
         $body .= text_field('daily_start', 'Daily start', '09:00', ['id' => 'daily_start', 'type' => 'time']);
         $body .= text_field('daily_end', 'Daily end', '12:00', ['id' => 'daily_end', 'type' => 'time']);
-        $body .= text_field('chairs', 'Parallel chairs', '1', ['id' => 'chairs', 'type' => 'number', 'min' => '1']);
-        $body .= '</div><p id="plan-note" class="plan-note"></p>';
+        $body .= text_field('chairs', 'Parallel sessions', '1', ['id' => 'chairs', 'type' => 'number', 'min' => '1', 'max' => '20', 'help' => 'How many seats share each clock time.']);
+        $body .= '</div>';
+        $body .= '<p class="form-text" id="session-name-help">Name each session when more than one runs at the same time. Room A at 09:30 is a different seat from Room B at 09:30. The same name is used at every clock time.</p>';
+        $body .= '<div id="session-names"></div><p id="plan-note" class="plan-note"></p>';
         $body .= modal_end('Add time slots');
         $body .= '</div>';
         $body .= modal_start('change-time', 'Change this time', 'change_time', ['exam_id' => $examId]);
@@ -212,6 +235,7 @@ try {
         $body .= text_field('start_at', 'Starts', '', ['id' => 'change-start', 'type' => 'datetime-local', 'help' => 'Hong Kong time.']);
         $body .= text_field('end_at', 'Ends', '', ['id' => 'change-end', 'type' => 'datetime-local', 'help' => 'Hong Kong time.']);
         $body .= modal_end('Change time');
+        $body .= session_rename_modal($examId);
         $body .= modal_start('remove-slot', 'Remove this time slot', 'remove_slot', ['exam_id' => $examId]);
         $body .= '<input type="hidden" name="timeslot_id" id="remove-id" value="">';
         $body .= '<p id="remove-text">Remove this time slot.</p>';
@@ -234,7 +258,7 @@ try {
             columns: [
                 { field: "date", title: "Date", sortable: true, escape: true },
                 { field: "time", title: "Time", sortable: true, escape: true },
-                { field: "slot", title: "Time slot", sortable: true, escape: true },
+                { field: "slot", title: "Session", sortable: true, escape: true },
                 { field: "status", title: "Status", sortable: true, escape: false },
                 { field: "group", title: "Group", sortable: true, escape: true },
                 { field: "accepted", title: "Accepted", sortable: true, escape: true },
@@ -281,7 +305,7 @@ try {
     }
     render_admin($admin, [
         'title' => 'Timeslots',
-        'subtitle' => 'Each chair is its own time slot, even when the clock time is the same.',
+        'subtitle' => 'Each session is its own time slot, even when the clock time is the same.',
         'nav' => 'exams',
         'exam' => $exam,
         'exam_nav' => 'timeslots',
@@ -292,7 +316,7 @@ try {
     page_fail($e);
 }
 
-function timeslot_schedule_html(array $slots, array $numbers, string $detailUrl, string $assignmentDetailUrl): string
+function timeslot_schedule_html(array $slots, array $faces, string $detailUrl, string $assignmentDetailUrl): string
 {
     $days = [];
     foreach ($slots as $slot) {
@@ -304,6 +328,10 @@ function timeslot_schedule_html(array $slots, array $numbers, string $detailUrl,
     foreach ($days as $day => $clocks) {
         $html .= '<section class="day-block"><h2>' . e((string) $day) . '</h2>';
         foreach ($clocks as $clock => $chairs) {
+            usort($chairs, static function (array $left, array $right): int {
+                return [mb_strtolower((string) ($left['label'] ?? '')), (string) $left['timeslot_id']]
+                    <=> [mb_strtolower((string) ($right['label'] ?? '')), (string) $right['timeslot_id']];
+            });
             $html .= '<div class="clock-row"><div>' . e((string) $clock) . '</div><div class="chairs">';
             foreach ($chairs as $slot) {
                 $occupied = $slot['status'] === 'occupied';
@@ -316,9 +344,10 @@ function timeslot_schedule_html(array $slots, array $numbers, string $detailUrl,
                 $html .= '<span class="chair-end">' . e(hk_time((string) $slot['end_at'])) . '</span>';
                 $html .= '<span class="chair-status">' . e($occupied ? 'Occupied' : 'Available') . '</span>';
                 $html .= '<span class="chair-group">' . e($name) . '</span>';
-                $number = (int) ($numbers[$slot['timeslot_id']] ?? 0);
-                if ($number > 0) {
-                    $html .= '<span class="chair-index">Time slot ' . e((string) $number) . '</span>';
+                $face = slot_face($faces, (string) $slot['timeslot_id']);
+                $mark = slot_mark((string) ($slot['label'] ?? $face['label']), (int) $face['number'], (int) $face['peers']);
+                if ($mark !== '') {
+                    $html .= '<span class="chair-index">' . e($mark) . '</span>';
                 }
                 $html .= '</button>';
             }

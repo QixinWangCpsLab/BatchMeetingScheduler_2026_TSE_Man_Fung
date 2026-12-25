@@ -109,6 +109,11 @@ try {
             $result['redirect'] = wizard_url($examId, 3);
             respond($result);
         }
+        if ($action === 'rename_session') {
+            $result = rename_session_action($admin, post_str('timeslot_id'), post_str('label'));
+            $result['redirect'] = wizard_url($examId, 3);
+            respond($result);
+        }
         if ($action === 'remove_slot') {
             $result = remove_timeslot_action($admin, post_str('timeslot_id'), true);
             $result['redirect'] = wizard_url($examId, 3);
@@ -313,11 +318,18 @@ try {
         $body .= text_field('end_date', 'End date', '', ['id' => 'end_date', 'type' => 'date']);
         $body .= text_field('daily_start', 'Daily start', '09:00', ['id' => 'daily_start', 'type' => 'time']);
         $body .= text_field('daily_end', 'Daily end', '12:00', ['id' => 'daily_end', 'type' => 'time']);
-        $body .= text_field('chairs', 'Parallel sessions', '1', ['id' => 'chairs', 'type' => 'number', 'min' => '1']);
-        $body .= '</div><p id="plan-note" class="plan-note"></p>';
+        $body .= text_field('chairs', 'Parallel sessions', '1', ['id' => 'chairs', 'type' => 'number', 'min' => '1', 'max' => '20', 'help' => 'How many seats share each clock time.']);
+        $body .= '</div>';
+        $body .= '<p class="form-text" id="session-name-help">Name each session when more than one runs at the same time. Room A at 09:30 is a different seat from Room B at 09:30. The same name is used at every clock time.</p>';
+        $body .= '<div id="session-names"></div><p id="plan-note" class="plan-note"></p>';
         $body .= '<button class="btn btn-poly" type="submit">Add time slots</button></form><br>';
-        $slots = db_all('SELECT * FROM exam_timeslot WHERE exam_id = ? ORDER BY start_at ASC, timeslot_id ASC', [$examId]);
-        $numbers = slot_number_map($examId);
+        $slots = db_all('SELECT * FROM exam_timeslot WHERE exam_id = ? ORDER BY start_at ASC, label ASC, timeslot_id ASC', [$examId]);
+        $faces = slot_faces($examId);
+        $labelCounts = [];
+        foreach ($faces as $face) {
+            $key = mb_strtolower(trim((string) $face['label']));
+            $labelCounts[$key] = ($labelCounts[$key] ?? 0) + 1;
+        }
         if ($slots === []) {
             $body .= empty_state('This exam has no timeslots yet.');
         } else {
@@ -334,24 +346,36 @@ try {
             $body .= '<table id="slot-table" data-client-table data-maintain-meta-data="true" data-sort-name="time" data-sort-order="asc"><thead><tr>'
                 . '<th data-checkbox="true" data-formatter="slotRemoveCheckbox"></th>'
                 . '<th data-field="time" data-sortable="true" data-sorter="slotTimeSorter">Time</th>'
-                . '<th data-field="number" data-sortable="true" data-sorter="slotNumberSorter">Time slot</th>'
+                . '<th data-field="number" data-sortable="true">Session</th>'
                 . '<th data-field="status" data-sortable="true">Status</th>'
                 . '<th>Action</th>'
                 . '</tr></thead><tbody>';
             foreach ($slots as $slot) {
                 $used = timeslot_is_used((string) $slot['timeslot_id']);
                 $removable = !$used && $slot['status'] === 'available';
-                $body .= '<tr data-id="' . e((string) $slot['timeslot_id']) . '" data-filter="' . e((string) $slot['status']) . '" data-removable="' . ($removable ? '1' : '0') . '" data-start="' . e((string) $slot['start_at']) . '" data-number="' . e((string) ($numbers[$slot['timeslot_id']] ?? '')) . '">';
+                $face = slot_face($faces, (string) $slot['timeslot_id']);
+                $mark = slot_mark((string) $face['label'], (int) $face['number'], (int) $face['peers']);
+                $body .= '<tr data-id="' . e((string) $slot['timeslot_id']) . '" data-filter="' . e((string) $slot['status']) . '" data-removable="' . ($removable ? '1' : '0') . '" data-start="' . e((string) $slot['start_at']) . '" data-number="' . e($mark) . '">';
                 $body .= '<td></td>';
                 $body .= '<td>' . e(hk_range((string) $slot['start_at'], (string) $slot['end_at'])) . '</td>';
-                $body .= '<td>' . e((string) ($numbers[$slot['timeslot_id']] ?? '')) . '</td>';
+                $body .= '<td>' . e($mark === '' ? '—' : $mark) . '</td>';
                 $body .= '<td>' . slot_badge((string) $slot['status']) . '</td><td>';
+                if ($exam['status'] !== 'completed') {
+                    $rawLabel = trim((string) ($slot['label'] ?? ''));
+                    $count = (int) ($labelCounts[mb_strtolower($rawLabel)] ?? 1);
+                    $body .= '<button type="button" class="btn btn-link rename-session" data-id="'
+                        . e((string) $slot['timeslot_id']) . '" data-name="' . e($rawLabel) . '" data-count="'
+                        . e((string) $count) . '">Rename</button>';
+                }
                 if ($removable) {
                     $body .= '<form class="js-form" method="post"><input type="hidden" name="csrf" value="' . e(csrf_token()) . '"><input type="hidden" name="action" value="remove_slot"><input type="hidden" name="exam_id" value="' . e($examId) . '"><input type="hidden" name="timeslot_id" value="' . e($slot['timeslot_id']) . '"><button class="btn btn-link text-danger" type="submit">Remove</button></form>';
                 }
                 $body .= '</td></tr>';
             }
             $body .= '</tbody></table>';
+            if ($exam['status'] !== 'completed') {
+                $body .= session_rename_modal($examId);
+            }
         }
         $body .= '<div class="d-flex gap-2 mt-3"><a class="btn btn-outline-secondary" href="' . e(app_url(wizard_url($examId, 2))) . '">Back</a><a class="btn btn-poly" href="' . e(app_url(wizard_url($examId, 4))) . '">Next</a></div>';
         $body = '<div data-slot-minutes="' . e((string) $exam['slot_length_min']) . '">' . $body . '</div>';

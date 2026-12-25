@@ -120,9 +120,8 @@ function slot_mail_label(string $examId, string $timeslotId): string
     if ($slot === null) {
         return 'a time slot';
     }
-    $numbers = slot_number_map($examId);
-    $number = (int) ($numbers[$timeslotId] ?? 0);
-    return hk_range((string) $slot['start_at'], (string) $slot['end_at']) . ', time slot ' . $number;
+    $face = slot_face(slot_faces($examId), $timeslotId);
+    return range_face((string) $slot['start_at'], (string) $slot['end_at'], $face);
 }
 
 function notify_result(array $exam, string $groupId, string $timeslotId, ?string $actor): array

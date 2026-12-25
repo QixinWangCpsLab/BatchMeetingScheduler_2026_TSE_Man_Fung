@@ -466,13 +466,20 @@ function add_timeslots_action(array $admin, string $examId, array $input): array
     if ($exam['status'] === 'completed') {
         return ['ok' => false, 'message' => 'This exam is completed.'];
     }
+    $chairs = (int) ($input['chairs'] ?? 0);
+    $named = session_labels_from_input($input, $chairs);
+    if (!$named['ok']) {
+        $message = $named['errors'][0] ?? 'Check the session names.';
+        return ['ok' => false, 'message' => $message, 'errors' => ['labels' => $message]];
+    }
     $plan = plan_timeslots(
         (string) ($input['start_date'] ?? ''),
         (string) ($input['end_date'] ?? ''),
         (string) ($input['daily_start'] ?? ''),
         (string) ($input['daily_end'] ?? ''),
         (int) $exam['slot_length_min'],
-        (int) ($input['chairs'] ?? 0)
+        $chairs,
+        $named['labels']
     );
     if (!$plan['ok']) {
         return ['ok' => false, 'message' => $plan['errors'][0] ?? 'Check the time slot range.', 'errors' => ['plan' => $plan['errors'][0] ?? '']];
@@ -480,14 +487,29 @@ function add_timeslots_action(array $admin, string $examId, array $input): array
     if ($plan['total'] < 1) {
         return ['ok' => false, 'message' => $plan['message']];
     }
-    db_tx(static function () use ($examId, $plan): void {
-        foreach ($plan['rows'] as $row) {
-            db_exec(
-                'INSERT INTO exam_timeslot (timeslot_id, exam_id, start_at, end_at, status) VALUES (?, ?, ?, ?, "available")',
-                [uuid_v7(), $examId, $row['start_at'], $row['end_at']]
-            );
+    try {
+        db_tx(static function () use ($examId, $plan): void {
+            $clash = session_name_clash($examId, $plan['rows']);
+            if ($clash !== null) {
+                throw new RuntimeException('session-clash:' . $clash);
+            }
+            foreach ($plan['rows'] as $row) {
+                db_exec(
+                    'INSERT INTO exam_timeslot (timeslot_id, exam_id, start_at, end_at, label, status) VALUES (?, ?, ?, ?, ?, "available")',
+                    [uuid_v7(), $examId, $row['start_at'], $row['end_at'], $row['label']]
+                );
+            }
+        });
+    } catch (Throwable $e) {
+        $text = $e->getMessage();
+        if (str_starts_with($text, 'session-clash:')) {
+            return ['ok' => false, 'message' => substr($text, 14)];
         }
-    });
+        if (str_contains($text, 'uq_slot_session')) {
+            return ['ok' => false, 'message' => 'A session with that name already has a time slot at that time.'];
+        }
+        throw $e;
+    }
     touch_exam($examId);
     audit_write(
         $examId,
@@ -495,7 +517,7 @@ function add_timeslots_action(array $admin, string $examId, array $input): array
         null,
         (string) $admin['username'],
         'timeslots_added',
-        'Added ' . $plan['total'] . ' time slots. ' . $plan['clocks'] . ' clock times, ' . $plan['chairs'] . ' time slots each.'
+        $plan['message']
     );
     return ['ok' => true, 'message' => 'Added ' . $plan['total'] . ' time slots.', 'exam_id' => $examId];
 }
@@ -524,7 +546,9 @@ function remove_timeslot_action(array $admin, string $timeslotId, bool $draftOnl
         null,
         (string) $admin['username'],
         'timeslot_removed',
-        'Removed the time slot at ' . hk_range((string) $slot['start_at'], (string) $slot['end_at']) . '.'
+        (trim((string) ($slot['label'] ?? '')) === ''
+            ? 'Removed the time slot at ' . hk_range((string) $slot['start_at'], (string) $slot['end_at']) . '.'
+            : 'Removed ' . trim((string) $slot['label']) . ' at ' . hk_range((string) $slot['start_at'], (string) $slot['end_at']) . '.')
     );
     return ['ok' => true, 'message' => 'Time slot removed.', 'exam_id' => $exam['exam_id']];
 }
@@ -640,6 +664,9 @@ function replace_timeslot_action(array $admin, string $timeslotId, string $start
     if ($errors !== []) {
         return ['ok' => false, 'errors' => $errors, 'message' => 'Check the highlighted fields.'];
     }
+    if ((string) $slot['start_at'] === $start && (string) $slot['end_at'] === $end) {
+        return ['ok' => false, 'message' => 'That is already the time of this slot.'];
+    }
     $newId = uuid_v7();
     try {
         db_tx(static function () use ($admin, $exam, $timeslotId, $start, $end, $newId): void {
@@ -647,21 +674,41 @@ function replace_timeslot_action(array $admin, string $timeslotId, string $start
             if ($locked === null || (string) $locked['exam_id'] !== (string) $exam['exam_id']) {
                 throw new RuntimeException('slot-missing');
             }
+            if ((string) $locked['start_at'] === $start && (string) $locked['end_at'] === $end) {
+                throw new RuntimeException('same-time');
+            }
             $seat = db_one('SELECT assignment_id FROM assignment WHERE timeslot_id = ? FOR UPDATE', [$timeslotId]);
             if ($seat !== null) {
                 throw new RuntimeException('seated');
             }
+            $label = (string) $locked['label'];
+            $others = db_all(
+                'SELECT label FROM exam_timeslot WHERE exam_id = ? AND start_at = ? AND end_at = ? AND timeslot_id <> ? FOR UPDATE',
+                [$exam['exam_id'], $start, $end, $timeslotId]
+            );
+            if ($others !== []) {
+                $name = trim($label);
+                if ($name === '') {
+                    throw new RuntimeException('session-clash:This clock time already has a time slot. Name the sessions so they can be told apart.');
+                }
+                foreach ($others as $other) {
+                    if (mb_strtolower(trim((string) $other['label'])) === mb_strtolower($name)) {
+                        throw new RuntimeException('session-clash:' . $name . ' already has a time slot at that time.');
+                    }
+                }
+            }
+            $who = trim($label) === '' ? 'a time slot' : trim($label);
             audit_write(
                 (string) $exam['exam_id'],
                 null,
                 null,
                 (string) $admin['username'],
                 'timeslot_changed',
-                'Changed a time slot from ' . hk_range((string) $locked['start_at'], (string) $locked['end_at']) . ' to ' . hk_range((string) $start, (string) $end) . '.'
+                'Changed ' . $who . ' from ' . hk_range((string) $locked['start_at'], (string) $locked['end_at']) . ' to ' . hk_range((string) $start, (string) $end) . '.'
             );
             db_exec(
-                'INSERT INTO exam_timeslot (timeslot_id, exam_id, start_at, end_at, status) VALUES (?, ?, ?, ?, "available")',
-                [$newId, $exam['exam_id'], $start, $end]
+                'INSERT INTO exam_timeslot (timeslot_id, exam_id, start_at, end_at, label, status) VALUES (?, ?, ?, ?, ?, "available")',
+                [$newId, $exam['exam_id'], $start, $end, $label]
             );
             db_exec('UPDATE preference_choice SET timeslot_id = ? WHERE timeslot_id = ?', [$newId, $timeslotId]);
             db_exec('DELETE FROM exam_timeslot WHERE timeslot_id = ?', [$timeslotId]);
@@ -672,12 +719,122 @@ function replace_timeslot_action(array $admin, string $timeslotId, string $start
         if ($text === 'slot-missing') {
             return ['ok' => false, 'message' => 'That time slot was not found.'];
         }
+        if ($text === 'same-time') {
+            return ['ok' => false, 'message' => 'That is already the time of this slot.'];
+        }
         if ($text === 'seated') {
             return ['ok' => false, 'message' => 'Clear the group from this time slot before changing the time.'];
+        }
+        if (str_starts_with($text, 'session-clash:')) {
+            return ['ok' => false, 'message' => substr($text, 14)];
+        }
+        if (str_contains($text, 'uq_slot_session')) {
+            return ['ok' => false, 'message' => 'A session with that name already has a time slot at that time.'];
         }
         throw $e;
     }
     return ['ok' => true, 'message' => 'Time slot changed.', 'exam_id' => $exam['exam_id']];
+}
+
+function rename_session_action(array $admin, string $timeslotId, string $rawLabel): array
+{
+    $slot = db_one('SELECT * FROM exam_timeslot WHERE timeslot_id = ?', [$timeslotId]);
+    if ($slot === null) {
+        return ['ok' => false, 'message' => 'That time slot was not found.'];
+    }
+    $exam = managed_exam($admin, (string) $slot['exam_id']);
+    if ($exam === null) {
+        return ['ok' => false, 'message' => 'That exam is not available.'];
+    }
+    if ($exam['status'] === 'completed') {
+        return ['ok' => false, 'message' => 'This exam is completed.'];
+    }
+    $newLabel = trim($rawLabel);
+    if (mb_strlen($newLabel) > 64) {
+        return [
+            'ok' => false,
+            'errors' => ['label' => 'A session name must be 64 characters or fewer.'],
+            'message' => 'A session name must be 64 characters or fewer.',
+        ];
+    }
+    if ($newLabel === trim((string) $slot['label'])) {
+        return ['ok' => false, 'message' => 'That is already the session name.'];
+    }
+    try {
+        $result = db_tx(static function () use ($admin, $exam, $timeslotId, $newLabel): array {
+            $locked = db_one('SELECT * FROM exam_timeslot WHERE timeslot_id = ? FOR UPDATE', [$timeslotId]);
+            if ($locked === null || (string) $locked['exam_id'] !== (string) $exam['exam_id']) {
+                throw new RuntimeException('slot-missing');
+            }
+            $old = (string) $locked['label'];
+            if ($newLabel === trim($old)) {
+                throw new RuntimeException('same-name');
+            }
+            $rows = db_all(
+                'SELECT timeslot_id, start_at, end_at FROM exam_timeslot WHERE exam_id = ? AND label = ? FOR UPDATE',
+                [$exam['exam_id'], $old]
+            );
+            if ($rows === []) {
+                throw new RuntimeException('slot-missing');
+            }
+            $ids = [];
+            $intervals = [];
+            foreach ($rows as $row) {
+                $ids[] = (string) $row['timeslot_id'];
+                $intervals[(string) $row['start_at'] . '|' . (string) $row['end_at']] = true;
+            }
+            $placeholders = implode(', ', array_fill(0, count($ids), '?'));
+            $others = db_all(
+                'SELECT start_at, end_at, label FROM exam_timeslot WHERE exam_id = ? AND timeslot_id NOT IN (' . $placeholders . ') FOR UPDATE',
+                array_merge([$exam['exam_id']], $ids)
+            );
+            $newKey = mb_strtolower($newLabel);
+            foreach ($others as $other) {
+                $key = (string) $other['start_at'] . '|' . (string) $other['end_at'];
+                if (!isset($intervals[$key])) {
+                    continue;
+                }
+                if (mb_strtolower(trim((string) $other['label'])) === $newKey) {
+                    $shown = $newLabel === '' ? 'A time slot with no session name' : $newLabel;
+                    throw new RuntimeException('session-clash:' . $shown . ' already has a time slot at that time.');
+                }
+            }
+            $from = trim($old) === '' ? 'a session with no name' : trim($old);
+            $to = $newLabel === '' ? 'no name' : $newLabel;
+            $count = count($rows);
+            $sentence = 'Renamed ' . $from . ' to ' . $to . ' on ' . $count . ' time slot' . ($count === 1 ? '' : 's') . '.';
+            audit_write(
+                (string) $exam['exam_id'],
+                null,
+                null,
+                (string) $admin['username'],
+                'session_renamed',
+                $sentence
+            );
+            db_exec(
+                'UPDATE exam_timeslot SET label = ? WHERE exam_id = ? AND label = ?',
+                [$newLabel, $exam['exam_id'], $old]
+            );
+            touch_exam((string) $exam['exam_id']);
+            return ['message' => $sentence];
+        });
+    } catch (Throwable $e) {
+        $text = $e->getMessage();
+        if ($text === 'slot-missing') {
+            return ['ok' => false, 'message' => 'That time slot was not found.'];
+        }
+        if ($text === 'same-name') {
+            return ['ok' => false, 'message' => 'That is already the session name.'];
+        }
+        if (str_starts_with($text, 'session-clash:')) {
+            return ['ok' => false, 'message' => substr($text, 14)];
+        }
+        if (str_contains($text, 'uq_slot_session')) {
+            return ['ok' => false, 'message' => 'A session with that name already has a time slot at that time.'];
+        }
+        throw $e;
+    }
+    return ['ok' => true, 'message' => $result['message'], 'exam_id' => $exam['exam_id']];
 }
 
 function delete_group_action(array $admin, string $groupId, string $typed): array
@@ -904,10 +1061,9 @@ function move_group_action(array $admin, string $groupId, string $timeslotId): a
                 );
             }
             db_exec('UPDATE exam_timeslot SET status = "occupied" WHERE timeslot_id = ?', [$timeslotId]);
-            $numbers = slot_number_map((string) $exam['exam_id']);
-            $number = $numbers[$timeslotId] ?? 1;
+            $face = slot_face(slot_faces((string) $exam['exam_id']), $timeslotId);
             $verb = $current === null ? 'Assigned' : 'Moved';
-            $sentence = $verb . ' ' . $group['display_name'] . ' to ' . hk_short((string) $slot['start_at']) . ', time slot ' . $number . '.';
+            $sentence = $verb . ' ' . $group['display_name'] . ' to ' . phrase_face((string) $slot['start_at'], $face) . '.';
             audit_write(
                 (string) $exam['exam_id'],
                 (string) $round['round_id'],

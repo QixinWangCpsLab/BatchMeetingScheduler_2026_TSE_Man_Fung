@@ -213,7 +213,7 @@ function group_catalog(string $examId): array
     $choices = [];
     if ($round !== null) {
         foreach (db_all(
-            'SELECT ps.group_id, ps.submitted_at, t.start_at
+            'SELECT ps.group_id, ps.submitted_at, t.start_at, t.timeslot_id
              FROM preference_submission ps
              JOIN preference_choice pc ON pc.submission_id = ps.submission_id AND pc.priority = 1
              JOIN exam_timeslot t ON t.timeslot_id = pc.timeslot_id
@@ -234,7 +234,7 @@ function group_catalog(string $examId): array
     ) as $row) {
         $assigned[(string) $row['group_id']] = $row;
     }
-    $numbers = slot_number_map($examId);
+    $faces = slot_faces($examId);
     $out = [];
     foreach ($groups as $group) {
         $id = (string) $group['group_id'];
@@ -248,10 +248,10 @@ function group_catalog(string $examId): array
             'name' => (string) $group['display_name'],
             'members' => group_members_label(count($people), $names[0] ?? ''),
             'member_count' => count($people),
-            'choice' => $choice ? hk_short((string) $choice['start_at']) : 'No choice yet',
+            'choice' => $choice ? phrase_face((string) $choice['start_at'], slot_face($faces, (string) $choice['timeslot_id'])) : 'No choice yet',
             'submitted' => $choice ? hk_full((string) $choice['submitted_at']) : '—',
             'submitted_sort' => (string) ($choice['submitted_at'] ?? ''),
-            'seat' => $seat ? slot_phrase((string) $seat['start_at'], (int) ($numbers[$seat['timeslot_id']] ?? 0)) : 'Waiting',
+            'seat' => $seat ? phrase_face((string) $seat['start_at'], slot_face($faces, (string) $seat['timeslot_id'])) : 'Waiting',
             'seated' => $seat !== null,
             'seat_sort' => (string) ($seat['start_at'] ?? ''),
             'search' => mb_strtolower((string) $group['display_name'] . ' ' . implode(' ', $names) . ' ' . implode(' ', $ids)),
@@ -350,7 +350,7 @@ function group_detail_html(array $admin, array $exam, array $group): string
     if ($subs === []) {
         $html .= '<p>No choice yet</p>';
     }
-    $numbers = slot_number_map($examId);
+    $faces = slot_faces($examId);
     foreach ($subs as $sub) {
         $open = $sub['status'] === 'current' ? ' open' : '';
         $html .= '<details' . $open . '><summary>' . submission_badge((string) $sub['status']) . ' Round ' . e((string) $sub['round_index'])
@@ -365,7 +365,7 @@ function group_detail_html(array $admin, array $exam, array $group): string
         );
         foreach ($choices as $choice) {
             $html .= '<li>' . e(ordinal_choice((int) $choice['priority'])) . ': '
-                . e(slot_phrase((string) $choice['start_at'], (int) ($numbers[$choice['timeslot_id']] ?? 0), '—')) . '</li>';
+                . e(phrase_face((string) $choice['start_at'], slot_face($faces, (string) $choice['timeslot_id']), '—')) . '</li>';
         }
         $html .= '</ol></details>';
     }
@@ -381,7 +381,7 @@ function group_detail_html(array $admin, array $exam, array $group): string
     if ($seat === null) {
         $html .= '<p>Waiting</p>';
     } else {
-        $html .= '<p>' . e(slot_phrase((string) $seat['start_at'], (int) ($numbers[$seat['timeslot_id']] ?? 0), '—')) . '</p>';
+        $html .= '<p>' . e(phrase_face((string) $seat['start_at'], slot_face($faces, (string) $seat['timeslot_id']), '—')) . '</p>';
         $html .= '<p>' . source_badge((string) $seat['source']) . ' · ' . e(hk_full((string) $seat['accepted_at'])) . '</p>';
         $html .= '<p>By ' . e($seat['admin_name'] ?: 'System') . '</p>';
         if (!$completed) {

@@ -13,7 +13,7 @@ function export_roster(array $exam, string $adminUsername): array
     $rows = db_all(
         'SELECT s.student_id, s.display_name, s.email, s.is_active,
                 g.group_id, g.display_name AS group_name,
-                t.timeslot_id, t.start_at, t.end_at,
+                t.timeslot_id, t.start_at, t.end_at, t.label,
                 r.round_index
          FROM student_account s
          LEFT JOIN group_member gm ON gm.student_id = s.student_id AND gm.exam_id = s.exam_id
@@ -43,17 +43,96 @@ function export_roster(array $exam, string $adminUsername): array
         }
         return strcmp((string) $a['student_id'], (string) $b['student_id']);
     });
-    $numbers = [];
-    $next = 1;
+    $faces = slot_faces((string) $exam['exam_id']);
+    $buckets = [];
+    $waiting = [];
     foreach ($rows as $row) {
-        $groupId = (string) ($row['group_id'] ?? '');
-        if ($groupId === '' || isset($numbers[$groupId])) {
+        if ((string) ($row['timeslot_id'] ?? '') === '') {
+            $waiting[] = $row;
             continue;
         }
-        $numbers[$groupId] = (string) $next;
-        $next++;
+        $label = trim((string) ($row['label'] ?? ''));
+        $key = mb_strtolower($label);
+        if (!isset($buckets[$key])) {
+            $buckets[$key] = [
+                'label' => $label,
+                'start' => (string) $row['start_at'],
+                'rows' => [],
+            ];
+        }
+        if ((string) $row['start_at'] < $buckets[$key]['start']) {
+            $buckets[$key]['start'] = (string) $row['start_at'];
+        }
+        $buckets[$key]['rows'][] = $row;
     }
-    $slots = slot_number_map((string) $exam['exam_id']);
+    uasort($buckets, static function (array $left, array $right): int {
+        return [$left['start'], mb_strtolower($left['label'])] <=> [$right['start'], mb_strtolower($right['label'])];
+    });
+    $usedTitles = [];
+    $sheets = [];
+    foreach ($buckets as $bucket) {
+        $title = roster_sheet_title($bucket['label'] === '' ? 'Unnamed' : $bucket['label'], $usedTitles);
+        $sheets[$title] = roster_sheet_rows($bucket['rows'], $faces);
+    }
+    if ($waiting !== []) {
+        $title = roster_sheet_title('No time slot', $usedTitles);
+        $sheets[$title] = roster_sheet_rows($waiting, $faces);
+    }
+    $temp = tempnam(sys_get_temp_dir(), 'bmsroster');
+    if ($temp === false) {
+        return ['ok' => false, 'message' => 'Not saved. Check the connection and try again.'];
+    }
+    try {
+        write_xlsx_book($sheets, $temp);
+    } catch (Throwable $e) {
+        @unlink($temp);
+        throw $e;
+    }
+    audit_write(
+        (string) $exam['exam_id'],
+        null,
+        null,
+        $adminUsername,
+        'roster_exported',
+        'Exported the roster for ' . count($rows) . ' students on ' . count($sheets) . ' sheets.'
+    );
+    return [
+        'ok' => true,
+        'path' => $temp,
+        'filename' => excel_filename((string) $exam['exam_code'], 'roster'),
+        'count' => count($rows),
+    ];
+}
+
+function roster_sheet_title(string $label, array &$used): string
+{
+    $name = trim($label);
+    if ($name === '') {
+        $name = 'Unnamed';
+    }
+    $name = str_replace(['\\', '/', '*', '?', ':', '[', ']'], ' ', $name);
+    $name = trim((string) preg_replace('/\s+/u', ' ', $name));
+    $name = trim($name, "'");
+    if ($name === '') {
+        $name = 'Unnamed';
+    }
+    if (mb_strlen($name) > 31) {
+        $name = rtrim(mb_substr($name, 0, 31));
+    }
+    $base = $name;
+    $n = 2;
+    while (isset($used[mb_strtolower($name)])) {
+        $suffix = ' ' . $n;
+        $keep = 31 - mb_strlen($suffix);
+        $name = rtrim(mb_substr($base, 0, max(1, $keep))) . $suffix;
+        $n++;
+    }
+    $used[mb_strtolower($name)] = true;
+    return $name;
+}
+
+function roster_sheet_rows(array $rows, array $faces): array
+{
     $sheetRows = [[
         'Student ID',
         'Student Name',
@@ -65,8 +144,16 @@ function export_roster(array $exam, string $adminUsername): array
         'Round',
         'Account',
     ]];
+    $numbers = [];
+    $next = 1;
     foreach ($rows as $row) {
         $groupId = (string) ($row['group_id'] ?? '');
+        if ($groupId === '' || !isset($numbers[$groupId])) {
+            if ($groupId !== '') {
+                $numbers[$groupId] = (string) $next;
+                $next++;
+            }
+        }
         if ($groupId === '') {
             $groupKey = (string) $next;
             $next++;
@@ -84,8 +171,8 @@ function export_roster(array $exam, string $adminUsername): array
             if ($end !== '—') {
                 $time .= '–' . $end;
             }
-            $number = $slots[(string) $row['timeslot_id']] ?? null;
-            $slot = $number !== null ? (string) $number : '';
+            $face = slot_face($faces, (string) $row['timeslot_id']);
+            $slot = slot_mark((string) ($row['label'] ?? ''), (int) $face['number'], (int) $face['peers']);
             $round = (string) ($row['round_index'] ?? '');
         }
         $sheetRows[] = [
@@ -100,30 +187,7 @@ function export_roster(array $exam, string $adminUsername): array
             (int) $row['is_active'] === 1 ? 'Active' : 'Disabled',
         ];
     }
-    $temp = tempnam(sys_get_temp_dir(), 'bmsroster');
-    if ($temp === false) {
-        return ['ok' => false, 'message' => 'Not saved. Check the connection and try again.'];
-    }
-    try {
-        write_xlsx($sheetRows, $temp);
-    } catch (Throwable $e) {
-        @unlink($temp);
-        throw $e;
-    }
-    audit_write(
-        (string) $exam['exam_id'],
-        null,
-        null,
-        $adminUsername,
-        'roster_exported',
-        'Exported the roster for ' . count($rows) . ' students.'
-    );
-    return [
-        'ok' => true,
-        'path' => $temp,
-        'filename' => excel_filename((string) $exam['exam_code'], 'roster'),
-        'count' => count($rows),
-    ];
+    return $sheetRows;
 }
 
 function roster_export_form(string $examId): string

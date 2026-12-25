@@ -33,3 +33,27 @@ function write_xlsx(array $rows, string $path): void
     $writer->save($path);
     $spreadsheet->disconnectWorksheets();
 }
+
+/**
+ * @param array<string, list<list<string>>> $sheets
+ */
+function write_xlsx_book(array $sheets, string $path): void
+{
+    require_once dirname(__DIR__) . '/vendor/autoload.php';
+    $spreadsheet = new \PhpOffice\PhpSpreadsheet\Spreadsheet();
+    $first = true;
+    foreach ($sheets as $title => $rows) {
+        $sheet = $first ? $spreadsheet->getActiveSheet() : $spreadsheet->createSheet();
+        $first = false;
+        $sheet->setTitle((string) $title);
+        foreach ($rows as $rowIndex => $row) {
+            foreach (array_values($row) as $columnIndex => $value) {
+                $address = \PhpOffice\PhpSpreadsheet\Cell\Coordinate::stringFromColumnIndex($columnIndex + 1) . ($rowIndex + 1);
+                $sheet->setCellValueExplicit($address, (string) $value, \PhpOffice\PhpSpreadsheet\Cell\DataType::TYPE_STRING);
+            }
+        }
+    }
+    $writer = new \PhpOffice\PhpSpreadsheet\Writer\Xlsx($spreadsheet);
+    $writer->save($path);
+    $spreadsheet->disconnectWorksheets();
+}

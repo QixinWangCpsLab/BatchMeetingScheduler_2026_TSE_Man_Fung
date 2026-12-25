@@ -158,8 +158,10 @@
                 note.textContent = minutes > 0 ? "Each group sits for " + minutes + " minutes" : "";
             }
         }
-        if (field.closest && field.closest(".generator-grid")) {
-            updatePlan();
+        if (field.closest && field.closest("#session-names")) {
+            updatePlan(false);
+        } else if (field.closest && field.closest(".generator-grid")) {
+            updatePlan(true);
         }
     });
 
@@ -874,6 +876,25 @@
     window.openDetail = openDetail;
 
     document.addEventListener("click", function (event) {
+        const rename = event.target.closest(".rename-session");
+        if (rename) {
+            const form = document.querySelector("#rename-session form");
+            const field = form ? form.querySelector("#rename-label") : null;
+            const note = document.getElementById("rename-text");
+            if (form && field && note) {
+                form.querySelector("#rename-id").value = rename.getAttribute("data-id") || "";
+                const name = rename.getAttribute("data-name") || "";
+                field.value = name;
+                field.dataset.initial = name;
+                const count = rename.getAttribute("data-count") || "1";
+                const called = name === "" ? "No name" : name;
+                note.textContent = count === "1"
+                    ? called + " is used on this time slot. The new name replaces it. Lists and seats stay on this slot."
+                    : called + " is used on " + count + " time slots. The new name replaces it on all of them. Lists and seats stay where they are.";
+                window.bootstrap.Modal.getOrCreateInstance(document.getElementById("rename-session")).show();
+            }
+            return;
+        }
         const button = event.target.closest("[data-detail-id]");
         if (!button) {
             return;
@@ -882,7 +903,50 @@
         openDetail(url, button.getAttribute("data-detail-id"));
     });
 
-    function updatePlan() {
+    function renderSessionNames() {
+        const host = document.getElementById("session-names");
+        if (!host) {
+            return;
+        }
+        const chairs = parseInt(valueOf("chairs"), 10);
+        const count = chairs > 0 && chairs <= 20 ? chairs : 0;
+        const existing = host.querySelectorAll("input");
+        if (existing.length === count) {
+            return;
+        }
+        const previous = [];
+        existing.forEach(function (input, index) {
+            previous[index] = input.value;
+        });
+        host.innerHTML = "";
+        for (let i = 0; i < count; i++) {
+            const wrap = document.createElement("div");
+            wrap.className = "mb-3";
+            const label = document.createElement("label");
+            label.className = "form-label";
+            label.setAttribute("for", "session-name-" + i);
+            label.textContent = count === 1 ? "Session name" : "Session " + (i + 1);
+            const input = document.createElement("input");
+            input.className = "form-control";
+            input.type = "text";
+            input.name = "labels[]";
+            input.id = "session-name-" + i;
+            input.maxLength = 64;
+            input.value = previous[i] || "";
+            input.placeholder = count === 1 ? "Optional" : "Room " + String.fromCharCode(65 + (i % 26));
+            if (count > 1) {
+                input.required = true;
+            }
+            wrap.appendChild(label);
+            wrap.appendChild(input);
+            host.appendChild(wrap);
+        }
+    }
+
+    function updatePlan(rebuildNames) {
+        if (rebuildNames !== false) {
+            renderSessionNames();
+        }
         const host = document.getElementById("plan-note");
         if (!host) {
             return;
@@ -894,6 +958,10 @@
         const chairs = parseInt(valueOf("chairs"), 10);
         const holder = document.querySelector("[data-slot-minutes]");
         const minutes = parseInt((holder && holder.getAttribute("data-slot-minutes")) || "0", 10);
+        if (chairs > 20) {
+            host.textContent = "Enter 20 sessions or fewer.";
+            return;
+        }
         if (!startDate || !endDate || !dailyStart || !dailyEnd || !(chairs > 0) || !(minutes > 0)) {
             host.textContent = "";
             return;
@@ -917,9 +985,20 @@
         const days = Math.round((end - start) / 86400000) + 1;
         const clocks = clocksPerDay * days;
         const total = clocks * chairs;
-        host.textContent = total < 1
+        const names = [];
+        document.querySelectorAll("#session-names input").forEach(function (input) {
+            const value = input.value.trim();
+            if (value) {
+                names.push(value);
+            }
+        });
+        let sentence = total < 1
             ? "No time slots fall in that range. Check the daily start and end."
             : "This will add " + total + " time slots. " + clocks + " clock times, " + chairs + " time slots each.";
+        if (total > 0 && names.length) {
+            sentence += " Sessions: " + names.join(", ") + ".";
+        }
+        host.textContent = sentence;
     }
 
     function valueOf(id) {

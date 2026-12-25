@@ -106,6 +106,7 @@ CREATE TABLE `exam_timeslot` (
   `exam_id` CHAR(36) NOT NULL COMMENT 'Exam to which this timeslot belongs.',
   `start_at` DATETIME NOT NULL COMMENT 'Slot start time. Other timeslots in the same exam may use the same start time.',
   `end_at` DATETIME NOT NULL COMMENT 'Slot end time. The interval may overlap other timeslots of the same exam.',
+  `label` VARCHAR(64) NOT NULL DEFAULT '' COMMENT 'Session name that tells this seat apart from another seat at the same clock time, such as a room or an examiner. The same name is stored on every clock time of that session. Blank only when that clock time has one seat.',
   `status` ENUM ('available', 'occupied') NOT NULL DEFAULT 'available' COMMENT 'Available or occupied applies only to this timeslot row. An overlapping timeslot stays independently available until its own assignment.',
   CONSTRAINT `chk_slot_range` CHECK (end_at > start_at)
 );
@@ -218,6 +219,8 @@ CREATE INDEX `idx_slot_exam` ON `exam_timeslot` (`exam_id`);
 
 CREATE INDEX `idx_slot_interval` ON `exam_timeslot` (`exam_id`, `start_at`, `end_at`);
 
+CREATE UNIQUE INDEX `uq_slot_session` ON `exam_timeslot` (`exam_id`, `start_at`, `end_at`, `label`);
+
 CREATE INDEX `idx_slot_status` ON `exam_timeslot` (`status`);
 
 CREATE INDEX `idx_group_exam` ON `project_group` (`exam_id`);
@@ -268,7 +271,7 @@ ALTER TABLE `student_account` COMMENT = 'Student account for a specific exam. Ac
 
 ALTER TABLE `exam_round` COMMENT = 'An exam can have multiple rounds for preference submission.';
 
-ALTER TABLE `exam_timeslot` COMMENT = 'Bookable timeslot for one exam. Several timeslots may share the same clock time or overlap; each row is an independent seat. There is no unique key on (exam_id, start_at, end_at).';
+ALTER TABLE `exam_timeslot` COMMENT = 'Bookable timeslot for one exam. Several timeslots may share the same clock time or overlap; each row is an independent seat. The label names the session. The same label may repeat at a different clock time. It cannot repeat at the same start and end.';
 
 ALTER TABLE `assignment` COMMENT = 'One project group on one timeslot. Late-accept FCFS inserts this row when the round is run. A manual assign, move, or swap updates it. A timeslot row has at most one assignment; another timeslot at the same clock time is a separate seat.';
 

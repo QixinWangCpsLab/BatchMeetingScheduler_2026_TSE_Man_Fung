@@ -81,16 +81,50 @@ function hk_clock(?string $start, ?string $end): string
     return $from->format('H:i') . '–' . $to->format('H:i');
 }
 
-function slot_phrase(?string $start, ?int $number, string $empty = 'Waiting'): string
+function slot_mark(string $label, int $number, int $peers): string
+{
+    $label = trim($label);
+    if ($label !== '') {
+        return $label;
+    }
+    if ($number > 0 && ($peers === 0 || $peers > 1)) {
+        return 'time slot ' . $number;
+    }
+    return '';
+}
+
+function slot_phrase(?string $start, ?int $number, string $empty = 'Waiting', string $label = '', int $peers = 0): string
 {
     if ($start === null || $start === '') {
         return $empty;
     }
     $text = hk_short($start);
-    if ($number !== null && $number > 0) {
-        $text .= ', time slot ' . $number;
+    $mark = slot_mark($label, (int) $number, $peers);
+    if ($mark !== '') {
+        $text .= ', ' . $mark;
     }
     return $text;
+}
+
+function phrase_face(?string $start, array $face, string $empty = 'Waiting'): string
+{
+    return slot_phrase(
+        $start,
+        (int) ($face['number'] ?? 0),
+        $empty,
+        (string) ($face['label'] ?? ''),
+        (int) ($face['peers'] ?? 0)
+    );
+}
+
+function range_face(?string $start, ?string $end, array $face): string
+{
+    $text = hk_range($start, $end);
+    if ($text === '—') {
+        return $text;
+    }
+    $mark = slot_mark((string) ($face['label'] ?? ''), (int) ($face['number'] ?? 0), (int) ($face['peers'] ?? 0));
+    return $mark === '' ? $text : $text . ', ' . $mark;
 }
 
 function hk_range(?string $start, ?string $end): string
@@ -237,6 +271,8 @@ function event_label(string $type): string
         'password_changed' => 'Password updated',
         'timeslots_added' => 'Time slots added',
         'timeslot_removed' => 'Time slot removed',
+        'timeslot_changed' => 'Time slot changed',
+        'session_renamed' => 'Session renamed',
         'group_updated' => 'Group updated',
         default => ucfirst(str_replace('_', ' ', $type)),
     };
@@ -381,6 +417,9 @@ function text_field(string $name, string $label, string $value, array $opts = []
     }
     if (isset($opts['max'])) {
         $attrs .= ' max="' . e((string) $opts['max']) . '"';
+    }
+    if (isset($opts['maxlength'])) {
+        $attrs .= ' maxlength="' . e((string) $opts['maxlength']) . '"';
     }
     if (!empty($opts['match'])) {
         $attrs .= ' data-match-input data-match="' . e((string) $opts['match']) . '" autocomplete="off"';
