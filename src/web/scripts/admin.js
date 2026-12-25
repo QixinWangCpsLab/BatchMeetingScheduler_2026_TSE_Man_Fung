@@ -17,6 +17,24 @@
     }
     window.toast = toast;
 
+    let rowClickTarget = null;
+    document.addEventListener("click", function (event) {
+        rowClickTarget = event.target;
+    }, true);
+
+    function rowClickOnControl(row) {
+        const raw = rowClickTarget;
+        const node = raw && raw.nodeType === 1 ? raw : (raw && raw.parentElement);
+        if (!node) {
+            return false;
+        }
+        const host = row && row.jquery ? row[0] : row;
+        if (host && host.nodeType === 1 && !host.contains(node)) {
+            return false;
+        }
+        return !!node.closest("a, button, input, select, textarea, label, form");
+    }
+
     document.querySelectorAll(".toast-seed").forEach(function (node) {
         toast(node.dataset.message || "", node.dataset.type || "success");
     });
@@ -548,7 +566,7 @@
         });
         table.bootstrapTable(config);
         table.on("click-row.bs.table", function (event, row, element) {
-            if (window.jQuery(event.target).closest("a,button,input,select,label").length) {
+            if (rowClickOnControl(element)) {
                 return;
             }
             if (options.expandDetail) {
@@ -832,8 +850,8 @@
             });
         }
         bindClientFilters();
-        table.on("click-row.bs.table", function (event, row) {
-            if (window.jQuery(event.target).closest("a,button,input,select,label,form").length) {
+        table.on("click-row.bs.table", function (event, row, element) {
+            if (rowClickOnControl(element)) {
                 return;
             }
             const detailUrl = table.attr("data-detail-url");

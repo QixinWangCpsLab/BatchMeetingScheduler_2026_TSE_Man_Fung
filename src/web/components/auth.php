@@ -121,6 +121,7 @@ function establish_teacher(array $admin): void
 
 function establish_student(array $student): void
 {
+    $exams = $_SESSION['student_exams'] ?? null;
     session_regenerate_id(true);
     unset($_SESSION['admin_username'], $_SESSION['pending_student']);
     $_SESSION['actor'] = 'student';
@@ -129,6 +130,100 @@ function establish_student(array $student): void
     $_SESSION['signed_in_at'] = hk_now()->format('Y-m-d H:i:s');
     $_SESSION['credential_stamp'] = credential_stamp((string) $student['password_hash']);
     $_SESSION['csrf'] = bin2hex(random_bytes(16));
+    if (is_array($exams)) {
+        $_SESSION['student_exams'] = $exams;
+    }
+}
+
+function remember_student_exams(array $matches): void
+{
+    $list = [];
+    foreach ($matches as $row) {
+        if (!is_array($row)) {
+            continue;
+        }
+        $examId = (string) ($row['exam_id'] ?? '');
+        $hash = (string) ($row['password_hash'] ?? '');
+        if ($examId === '' || $hash === '') {
+            continue;
+        }
+        $list[] = [
+            'exam_id' => $examId,
+            'stamp' => credential_stamp($hash),
+        ];
+    }
+    $_SESSION['student_exams'] = $list;
+}
+
+function begin_student_picker(array $matches): void
+{
+    session_regenerate_id(true);
+    unset(
+        $_SESSION['admin_username'],
+        $_SESSION['pending_student'],
+        $_SESSION['exam_id'],
+        $_SESSION['credential_stamp']
+    );
+    $_SESSION['actor'] = 'student';
+    $_SESSION['student_id'] = (string) ($matches[0]['student_id'] ?? '');
+    $_SESSION['signed_in_at'] = hk_now()->format('Y-m-d H:i:s');
+    $_SESSION['csrf'] = bin2hex(random_bytes(16));
+    remember_student_exams($matches);
+}
+
+function student_exam_catalog(): array
+{
+    if (($_SESSION['actor'] ?? '') !== 'student') {
+        return [];
+    }
+    $studentId = (string) ($_SESSION['student_id'] ?? '');
+    if ($studentId === '') {
+        return [];
+    }
+    $saved = $_SESSION['student_exams'] ?? null;
+    if (!is_array($saved) || $saved === []) {
+        $current = (string) ($_SESSION['exam_id'] ?? '');
+        $stamp = (string) ($_SESSION['credential_stamp'] ?? '');
+        if ($current === '' || $stamp === '') {
+            return [];
+        }
+        $saved = [['exam_id' => $current, 'stamp' => $stamp]];
+    }
+    $rows = [];
+    foreach ($saved as $item) {
+        if (!is_array($item)) {
+            continue;
+        }
+        $examId = (string) ($item['exam_id'] ?? '');
+        $stamp = (string) ($item['stamp'] ?? '');
+        if ($examId === '' || $stamp === '') {
+            continue;
+        }
+        $row = db_one(
+            'SELECT s.student_id, s.exam_id, s.display_name, s.password_hash, s.is_active,
+                    e.title, e.exam_code
+             FROM student_account s
+             JOIN exam e ON e.exam_id = s.exam_id
+             WHERE s.student_id = ? AND s.exam_id = ?',
+            [$studentId, $examId]
+        );
+        if (
+            $row === null
+            || (int) $row['is_active'] !== 1
+            || !hash_equals($stamp, credential_stamp((string) $row['password_hash']))
+        ) {
+            continue;
+        }
+        $rows[] = $row;
+    }
+    usort($rows, static function (array $a, array $b): int {
+        $byCode = strcmp((string) $a['exam_code'], (string) $b['exam_code']);
+        if ($byCode !== 0) {
+            return $byCode;
+        }
+        return strcmp((string) $a['title'], (string) $b['title']);
+    });
+    return $rows;
 }
 
 function current_admin(): ?array
@@ -160,8 +255,11 @@ function current_student(): ?array
     if (($_SESSION['actor'] ?? '') !== 'student') {
         return null;
     }
-    $studentId = (string) ($_SESSION['student_id'] ?? '');
     $examId = (string) ($_SESSION['exam_id'] ?? '');
+    if ($examId === '') {
+        return null;
+    }
+    $studentId = (string) ($_SESSION['student_id'] ?? '');
     $student = db_one(
         'SELECT s.*, e.title AS exam_title, e.exam_code, e.subject, e.status AS exam_status
          FROM student_account s
@@ -188,7 +286,13 @@ function require_admin_page(): array
     if ($admin !== null) {
         return $admin;
     }
-    if (($_SESSION['actor'] ?? '') === 'student' || current_student() !== null) {
+    if (current_student() !== null) {
+        if (wants_json()) {
+            json_out(['ok' => false, 'message' => 'Sign in again.'], 401);
+        }
+        redirect_to('student/exam.php');
+    }
+    if (($_SESSION['actor'] ?? '') === 'student') {
         if (wants_json()) {
             json_out(['ok' => false, 'message' => 'Sign in again.'], 401);
         }

@@ -49,6 +49,23 @@ function render_public_page(string $title, string $body): void
         . '</body></html>';
 }
 
+function render_student_page(string $title, string $body): void
+{
+    header('Content-Type: text/html; charset=utf-8');
+    echo '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">'
+        . '<meta name="viewport" content="width=device-width, initial-scale=1">'
+        . '<title>' . e($title) . '</title>'
+        . asset_tags()
+        . '<link rel="stylesheet" href="' . e(app_url('styles/student.css')) . '">'
+        . '</head><body class="public-page student-page">'
+        . $body
+        . '<div id="toasts" class="toast-stack" aria-live="polite"></div>'
+        . flash_seeds()
+        . script_tags()
+        . '<script src="' . e(app_url('scripts/student.js')) . '"></script>'
+        . '</body></html>';
+}
+
 function render_error_page(string $message): void
 {
     render_public_page(

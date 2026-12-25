@@ -19,8 +19,14 @@ try {
     if ($actor === 'teacher' && current_admin() !== null) {
         redirect_to('admin/index.php');
     }
-    if ($actor === 'student' && current_student() !== null) {
-        redirect_to('student/index.php');
+    if ($actor === 'student') {
+        if (current_student() !== null) {
+            redirect_to('student/exam.php');
+        }
+        if (student_exam_catalog() !== []) {
+            redirect_to('student/index.php');
+        }
+        end_invalid_session();
     }
 
     $errors = [];
@@ -29,53 +35,6 @@ try {
     $focus = '';
     $formError = '';
     $lockedUntil = null;
-    $whichExam = null;
-
-    if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && ($_POST['action'] ?? '') === 'choose_exam') {
-        if (!csrf_ok($_POST['csrf'] ?? null)) {
-            $formError = 'This page has expired. Reload and try again.';
-        } else {
-            $pending = $_SESSION['pending_student'] ?? null;
-            $choice = (string) ($_POST['exam_id'] ?? '');
-            $match = null;
-            if (is_array($pending) && (int) ($pending['expires'] ?? 0) >= time()) {
-                foreach ($pending['choices'] as $item) {
-                    if (($item['exam_id'] ?? '') === $choice) {
-                        $match = $item;
-                        break;
-                    }
-                }
-            }
-            if ($match === null) {
-                unset($_SESSION['pending_student']);
-                $formError = 'Sign in again to choose the exam.';
-            } else {
-                $student = db_one(
-                    'SELECT * FROM student_account WHERE student_id = ? AND exam_id = ? AND is_active = 1',
-                    [$match['student_id'], $match['exam_id']]
-                );
-                if ($student === null) {
-                    unset($_SESSION['pending_student']);
-                    $formError = 'Login name or password is not correct. Check Login as as well.';
-                } else {
-                    db_exec(
-                        'UPDATE student_account SET last_login_at = ? WHERE student_id = ? AND exam_id = ?',
-                        [hk_now()->format('Y-m-d H:i:s'), $student['student_id'], $student['exam_id']]
-                    );
-                    $student['password_hash'] = (string) $student['password_hash'];
-                    establish_student($student);
-                    redirect_to('student/index.php');
-                }
-            }
-        }
-    }
-
-    $pending = $_SESSION['pending_student'] ?? null;
-    if (is_array($pending) && (int) ($pending['expires'] ?? 0) >= time() && $formError === '') {
-        $whichExam = $pending['choices'];
-    } elseif (is_array($pending)) {
-        unset($_SESSION['pending_student']);
-    }
 
     $adminCount = (int) db_value('SELECT COUNT(*) FROM admin_user');
 
@@ -183,22 +142,11 @@ try {
                                 [$now, $matches[0]['student_id'], $matches[0]['exam_id']]
                             );
                             establish_student($matches[0]);
-                            redirect_to('student/index.php');
+                            remember_student_exams($matches);
+                            redirect_to('student/exam.php');
                         }
-                        session_regenerate_id(true);
-                        $_SESSION['pending_student'] = [
-                            'expires' => time() + 600,
-                            'choices' => array_map(static function (array $row): array {
-                                return [
-                                    'student_id' => (string) $row['student_id'],
-                                    'exam_id' => (string) $row['exam_id'],
-                                    'title' => (string) $row['title'],
-                                    'exam_code' => (string) $row['exam_code'],
-                                ];
-                            }, $matches),
-                        ];
-                        $_SESSION['csrf'] = bin2hex(random_bytes(16));
-                        $whichExam = $_SESSION['pending_student']['choices'];
+                        begin_student_picker($matches);
+                        redirect_to('student/index.php');
                     }
                 }
             }
@@ -216,7 +164,7 @@ try {
     if ($lockedUntil !== null) {
         $body .= '<p class="login-error" role="alert">' . e(lockout_message($lockedUntil)) . '</p>';
     }
-    if ($adminCount === 0 && $whichExam === null) {
+    if ($adminCount === 0) {
         $body .= '<h2 class="h5">Create the first professor</h2>';
         $body .= '<p class="form-text">The first account is a professor. After this, professors create the other admin accounts.</p>';
         $body .= '<form method="post" action="' . e(app_url('index.php')) . '" class="login-form">';
@@ -228,17 +176,6 @@ try {
         $body .= password_field('password', 'Password', ['lg' => true, 'beam' => true, 'error' => $errors['password'] ?? '', 'help' => password_rule_message()]);
         $body .= password_field('confirm_password', 'Confirm password', ['id' => 'confirm_password', 'lg' => true, 'beam' => true, 'error' => $errors['confirm_password'] ?? '']);
         $body .= '<button class="btn btn-poly w-100" type="submit">Create professor account</button>';
-        $body .= '</form>';
-    } elseif (is_array($whichExam)) {
-        $body .= '<h2 class="h5">Which exam?</h2>';
-        $body .= '<form method="post" action="' . e(app_url('index.php')) . '">';
-        $body .= csrf_input();
-        $body .= '<input type="hidden" name="action" value="choose_exam">';
-        foreach ($whichExam as $choice) {
-            $body .= '<button class="btn btn-outline-secondary w-100 text-start mb-2" type="submit" name="exam_id" value="' . e($choice['exam_id']) . '">'
-                . '<span class="d-block fw-semibold">' . e($choice['title']) . '</span>'
-                . '<span class="text-muted">' . e($choice['exam_code']) . '</span></button>';
-        }
         $body .= '</form>';
     } else {
         $body .= '<h2 class="h5">Sign in</h2>';

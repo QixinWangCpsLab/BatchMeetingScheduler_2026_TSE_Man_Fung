@@ -273,6 +273,7 @@ function event_label(string $type): string
         'timeslot_removed' => 'Time slot removed',
         'timeslot_changed' => 'Time slot changed',
         'session_renamed' => 'Session renamed',
+        'preference_submitted' => 'Times saved',
         'group_updated' => 'Group updated',
         default => ucfirst(str_replace('_', ' ', $type)),
     };

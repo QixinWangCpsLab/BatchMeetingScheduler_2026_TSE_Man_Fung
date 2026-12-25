@@ -98,6 +98,10 @@
     margin: 0;
 }
 
+.login-card .sign-out-form {
+    margin-top: 4px;
+}
+
 .sign-out-button {
     color: #8f3d47;
     text-decoration: none;

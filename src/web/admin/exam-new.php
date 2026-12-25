@@ -273,7 +273,12 @@ try {
         $class = $classes === [] ? '' : ' class="' . implode(' ', $classes) . '"';
         $body .= '<li' . $class . '>';
         if ($exam !== null || $number === 1) {
-            $leave = ($step === 4 && $number === 5) ? ' data-import-next="1"' : '';
+            $leave = '';
+            if ($step === 4 && $number === 5) {
+                $leave = ' data-import-next="1"';
+            } elseif ($step === 3 && $slotCount === 0 && $number > 3) {
+                $leave = ' data-slot-next="1"';
+            }
             $body .= '<a href="' . e(app_url(wizard_url($examId, $number))) . '"' . $leave . '>' . e($number . '. ' . $label) . '</a>';
         } else {
             $body .= '<span>' . e($number . '. ' . $label) . '</span>';
@@ -318,7 +323,7 @@ try {
         $body .= text_field('end_date', 'End date', '', ['id' => 'end_date', 'type' => 'date']);
         $body .= text_field('daily_start', 'Daily start', '09:00', ['id' => 'daily_start', 'type' => 'time']);
         $body .= text_field('daily_end', 'Daily end', '12:00', ['id' => 'daily_end', 'type' => 'time']);
-        $body .= text_field('chairs', 'Parallel sessions', '1', ['id' => 'chairs', 'type' => 'number', 'min' => '1', 'max' => '20', 'help' => 'How many seats share each clock time.']);
+        $body .= text_field('chairs', 'Parallel sessions', '1', ['id' => 'chairs', 'type' => 'number', 'min' => '1', 'max' => '20']);
         $body .= '</div>';
         $body .= '<p class="form-text" id="session-name-help">Name each session when more than one runs at the same time. Room A at 09:30 is a different seat from Room B at 09:30. The same name is used at every clock time.</p>';
         $body .= '<div id="session-names"></div><p id="plan-note" class="plan-note"></p>';
@@ -377,7 +382,54 @@ try {
                 $body .= session_rename_modal($examId);
             }
         }
-        $body .= '<div class="d-flex gap-2 mt-3"><a class="btn btn-outline-secondary" href="' . e(app_url(wizard_url($examId, 2))) . '">Back</a><a class="btn btn-poly" href="' . e(app_url(wizard_url($examId, 4))) . '">Next</a></div>';
+        $nextSlots = app_url(wizard_url($examId, 4));
+        $body .= '<div class="d-flex gap-2 mt-3"><a class="btn btn-outline-secondary" href="' . e(app_url(wizard_url($examId, 2))) . '">Back</a>';
+        if ($slots === []) {
+            $body .= '<button type="button" class="btn btn-poly" id="step3-next" data-next="' . e($nextSlots) . '">Next</button></div>';
+            $body .= '<div class="modal fade" id="slot-next-modal" tabindex="-1" aria-labelledby="slot-next-title" aria-hidden="true">';
+            $body .= '<div class="modal-dialog"><div class="modal-content">';
+            $body .= '<div class="modal-header"><h2 class="modal-title h5" id="slot-next-title">Time slots are not added yet</h2>';
+            $body .= '<button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cancel"></button></div>';
+            $body .= '<div class="modal-body"><p>This exam has no time slots yet. Students have no times to choose until you add some.</p>';
+            $body .= '<p>Continue without time slots and the exam still has none.</p></div>';
+            $body .= '<div class="modal-footer">';
+            $body .= '<button type="button" class="btn btn-poly" data-bs-dismiss="modal">Add time slots</button>';
+            $body .= '<button type="button" class="btn btn-outline-secondary" id="slot-next-continue">Continue without time slots</button>';
+            $body .= '</div></div></div></div>';
+            $body .= '<script>
+            (function () {
+                const modal = document.getElementById("slot-next-modal");
+                const next = document.getElementById("step3-next");
+                const go = document.getElementById("slot-next-continue");
+                if (!modal || !go) { return; }
+                let target = "";
+                function open(url) {
+                    target = url || "";
+                    function show() {
+                        if (!window.bootstrap) { window.setTimeout(show, 30); return; }
+                        window.bootstrap.Modal.getOrCreateInstance(modal).show();
+                    }
+                    show();
+                }
+                if (next) {
+                    next.addEventListener("click", function () {
+                        open(next.getAttribute("data-next") || "");
+                    });
+                }
+                document.querySelectorAll("[data-slot-next]").forEach(function (link) {
+                    link.addEventListener("click", function (event) {
+                        event.preventDefault();
+                        open(link.getAttribute("href") || "");
+                    });
+                });
+                go.addEventListener("click", function () {
+                    if (target) { window.location.href = target; }
+                });
+            })();
+            </script>';
+        } else {
+            $body .= '<a class="btn btn-poly" href="' . e($nextSlots) . '">Next</a></div>';
+        }
         $body = '<div data-slot-minutes="' . e((string) $exam['slot_length_min']) . '">' . $body . '</div>';
     }
 

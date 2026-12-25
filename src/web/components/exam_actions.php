@@ -390,7 +390,7 @@ function complete_exam_action(array $admin, string $examId, string $typedCode): 
     db_tx(static function () use ($admin, $exam, $now): void {
         $open = db_all('SELECT * FROM exam_round WHERE exam_id = ? AND status = "open"', [$exam['exam_id']]);
         foreach ($open as $round) {
-            db_exec('UPDATE exam_round SET status = "closed", closed_at = ? WHERE round_id = ?', [$now, $round['round_id']]);
+            fcfs_store_closed((string) $round['round_id'], (string) $round['start_at'], $now, 'closed');
             audit_write(
                 (string) $exam['exam_id'],
                 (string) $round['round_id'],

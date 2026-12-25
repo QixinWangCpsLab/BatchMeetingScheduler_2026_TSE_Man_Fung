@@ -133,6 +133,26 @@ function fcfs_load_submissions(string $examId, string $roundId): array
     return $loaded;
 }
 
+function fcfs_store_closed(string $roundId, string $startAt, string $now, string $status): string
+{
+    if (!in_array($status, ['closed', 'matched'], true)) {
+        throw new InvalidArgumentException('Round status is not a closing status.');
+    }
+    // The table requires closed_at >= start_at. A round opened before its scheduled start can be closed earlier than that start.
+    if ($now < $startAt) {
+        db_exec(
+            'UPDATE exam_round SET status = ?, start_at = ?, closed_at = ? WHERE round_id = ?',
+            [$status, $now, $now, $roundId]
+        );
+        return $now;
+    }
+    db_exec(
+        'UPDATE exam_round SET status = ?, closed_at = ? WHERE round_id = ?',
+        [$status, $now, $roundId]
+    );
+    return $startAt;
+}
+
 function fcfs_write_run(array $round, array $exam, ?string $actor, bool $close): array
 {
     $roundId = (string) $round['round_id'];
@@ -143,10 +163,8 @@ function fcfs_write_run(array $round, array $exam, ?string $actor, bool $close):
         return ['ok' => false, 'mail' => [], 'message' => 'This exam is completed.', 'assigned' => 0];
     }
     if ($close && in_array((string) $round['status'], ['pending', 'open'], true)) {
-        db_exec(
-            'UPDATE exam_round SET status = "closed", closed_at = ? WHERE round_id = ?',
-            [$now, $roundId]
-        );
+        $round['start_at'] = fcfs_store_closed($roundId, (string) $round['start_at'], $now, 'closed');
+        $round['closed_at'] = $now;
         audit_write(
             $examId,
             $roundId,
@@ -218,10 +236,12 @@ function fcfs_write_run(array $round, array $exam, ?string $actor, bool $close):
     );
     $groupCount = (int) db_value('SELECT COUNT(*) FROM project_group WHERE exam_id = ?', [$examId]);
     if ($stillWaiting === 0 && $groupCount > 0) {
-        db_exec(
-            'UPDATE exam_round SET status = "matched", closed_at = COALESCE(closed_at, ?) WHERE round_id = ?',
-            [$now, $roundId]
-        );
+        if (($round['closed_at'] ?? null) === null || $round['closed_at'] === '') {
+            $round['start_at'] = fcfs_store_closed($roundId, (string) $round['start_at'], $now, 'matched');
+            $round['closed_at'] = $now;
+        } else {
+            db_exec('UPDATE exam_round SET status = "matched" WHERE round_id = ?', [$roundId]);
+        }
     }
     touch_exam($examId);
     audit_write(

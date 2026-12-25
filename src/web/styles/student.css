@@ -1,0 +1,333 @@
+.student-main {
+    max-width: 40rem;
+    margin: 0 auto;
+    padding: 80px 16px 48px;
+}
+
+.student-main h1 {
+    font-size: 1.85rem;
+    font-weight: 650;
+    letter-spacing: -0.03em;
+    line-height: 1.15;
+    margin: 0 0 4px;
+    max-width: none;
+}
+
+.student-main h2 {
+    font-size: 1.15rem;
+    font-weight: 650;
+    letter-spacing: -0.02em;
+    line-height: 1.3;
+    margin: 0 0 8px;
+}
+
+.student-page .page-subtitle {
+    margin-top: 0;
+}
+
+.entry-code {
+    margin: 6px 0 22px;
+}
+
+.entry-label {
+    color: #5c656e;
+}
+
+.student-block {
+    margin: 0 0 22px;
+}
+
+.state-lines p,
+.student-note,
+.saved-by,
+.ticket-why {
+    margin: 0 0 8px;
+}
+
+.state-lines p:last-child,
+.student-note,
+.saved-by {
+    margin-bottom: 0;
+}
+
+.saved-by,
+.student-note {
+    color: #5c656e;
+}
+
+.time-ticket {
+    background: #fff;
+    border: 1px solid #d5dbe2;
+    border-top: 4px solid #b85661;
+    border-radius: 2px;
+    padding: 16px 16px 18px;
+    margin: 0 0 22px;
+}
+
+.time-ticket h2 {
+    font-size: 0.95rem;
+    color: #5c656e;
+    margin: 0 0 8px;
+}
+
+.ticket-when {
+    font-size: 2.15rem;
+    font-weight: 650;
+    letter-spacing: -0.03em;
+    line-height: 1.2;
+    margin: 0;
+    overflow-wrap: break-word;
+}
+
+.ticket-why {
+    margin-top: 10px;
+    margin-bottom: 0;
+}
+
+.panel {
+    background: #fff;
+    border: 1px solid #d5dbe2;
+    border-radius: 2px;
+    padding: 12px 12px 16px;
+}
+
+.times-heading {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 8px;
+}
+
+.times-heading h2 {
+    margin: 0;
+}
+
+ol.time-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+}
+
+.time-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    min-height: 44px;
+    padding: 4px 0;
+    background: #fff;
+    touch-action: none;
+    user-select: none;
+    cursor: grab;
+}
+
+.time-list.is-quiet .time-row {
+    touch-action: auto;
+    cursor: default;
+    user-select: text;
+}
+
+.time-row.is-dragging {
+    outline: 2px solid #8f3d47;
+    outline-offset: -2px;
+    cursor: grabbing;
+}
+
+.time-handle {
+    width: 14px;
+    height: 2px;
+    flex: 0 0 14px;
+    margin: 0 2px;
+    background: #5c656e;
+    box-shadow: 0 4px 0 #5c656e, 0 -4px 0 #5c656e;
+}
+
+.time-rank {
+    flex: 0 0 1.5rem;
+    font-weight: 650;
+    font-variant-numeric: tabular-nums;
+}
+
+.time-phrase {
+    flex: 1 1 12rem;
+    min-width: 12rem;
+    overflow-wrap: break-word;
+}
+
+.time-actions {
+    display: flex;
+    flex: 0 0 auto;
+    align-items: center;
+    gap: 8px;
+    margin-left: auto;
+}
+
+.time-flag {
+    flex: 0 0 auto;
+    color: #a12622;
+    font-weight: 650;
+}
+
+.time-remove {
+    flex: 0 0 auto;
+    min-height: 44px;
+    min-width: 44px;
+    padding: 8px 10px;
+    border: 0;
+    border-radius: 2px;
+    background: transparent;
+    color: #8f3d47;
+    font-weight: 650;
+    cursor: pointer;
+}
+
+.time-remove:focus-visible {
+    outline: 2px solid #8f3d47;
+    outline-offset: 2px;
+}
+
+.add-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    margin-top: 8px;
+}
+
+.add-row label {
+    margin: 0;
+    font-weight: 650;
+}
+
+.add-row select,
+#add-time-button,
+#save-times,
+#change-times-open,
+#change-times-submit,
+#change-cancel,
+.student-page .sign-out-button,
+.change-exam {
+    min-height: 44px;
+}
+
+.change-exam {
+    display: inline-flex;
+    align-items: center;
+    color: #8f3d47;
+    font-weight: 650;
+    text-decoration: none;
+    white-space: nowrap;
+}
+
+.add-row select {
+    flex: 1 1 12rem;
+}
+
+.form-actions {
+    margin-top: 12px;
+}
+
+.times-error {
+    color: #a12622;
+    margin: 8px 0 0;
+}
+
+.account-list {
+    display: grid;
+    grid-template-columns: 8rem 1fr;
+    gap: 8px 12px;
+    margin: 0 0 8px;
+    background: #fff;
+    border: 1px solid #d5dbe2;
+    border-radius: 2px;
+    padding: 12px;
+}
+
+.account-list dt,
+.account-list dd {
+    margin: 0;
+    min-height: 44px;
+    display: flex;
+    align-items: center;
+    overflow-wrap: anywhere;
+}
+
+.account-list dt {
+    color: #5c656e;
+}
+
+.people-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    background: #fff;
+    border: 1px solid #d5dbe2;
+    border-radius: 2px;
+}
+
+.people-list li {
+    min-height: 44px;
+    display: flex;
+    align-items: center;
+    padding: 8px 12px;
+    border-top: 1px solid #d5dbe2;
+    overflow-wrap: anywhere;
+}
+
+.people-list li:first-child {
+    border-top: 0;
+}
+
+.earlier-item {
+    background: #fff;
+    border: 1px solid #d5dbe2;
+    border-radius: 2px;
+    padding: 0 12px;
+    margin-top: 8px;
+}
+
+.earlier-item summary,
+.earlier-meta {
+    min-height: 44px;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    margin: 0;
+}
+
+.earlier-item summary {
+    cursor: pointer;
+}
+
+.earlier-round {
+    font-weight: 650;
+}
+
+.earlier-item .time-list {
+    padding-bottom: 8px;
+}
+
+#change-times .modal-footer {
+    justify-content: space-between;
+}
+
+.is-just-saved .time-row {
+    animation: saved-fade 1.2s ease forwards;
+}
+
+@keyframes saved-fade {
+    from {
+        background-color: #e8f6ee;
+    }
+    to {
+        background-color: #fff;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .is-just-saved .time-row {
+        animation: none;
+    }
+}
