@@ -29,9 +29,11 @@ require_once __DIR__ . '/ids.php';
 require_once __DIR__ . '/slots.php';
 require_once __DIR__ . '/matching.php';
 require_once __DIR__ . '/import.php';
-require_once __DIR__ . '/mailer.php';
+require_once dirname(__DIR__) . '/email/mailer.php';
+require_once dirname(__DIR__) . '/email/send.php';
 require_once __DIR__ . '/credentials.php';
 require_once __DIR__ . '/exam_actions.php';
+require_once dirname(__DIR__) . '/email/message.php';
 require_once __DIR__ . '/layout.php';
 
 start_app_session();

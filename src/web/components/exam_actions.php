@@ -718,31 +718,6 @@ function sole_creator_titles(string $username): array
     );
 }
 
-function save_email_message_action(array $admin, string $examId, string $raw): array
-{
-    $exam = managed_exam($admin, $examId);
-    if ($exam === null) {
-        return ['ok' => false, 'message' => 'That exam is not available.'];
-    }
-    $message = trim(str_replace(["\r\n", "\r"], "\n", $raw));
-    if (mb_strlen($message) > 4000) {
-        return [
-            'ok' => false,
-            'errors' => ['email_message' => 'Use 4000 characters or fewer.'],
-            'message' => 'Check the highlighted fields.',
-        ];
-    }
-    $previous = trim(str_replace(["\r\n", "\r"], "\n", (string) ($exam['email_message'] ?? '')));
-    if ($message !== $previous) {
-        db_exec(
-            'UPDATE exam SET email_message = ?, updated_at = ? WHERE exam_id = ?',
-            [$message, hk_now()->format('Y-m-d H:i:s'), $examId]
-        );
-        audit_write($examId, null, null, (string) $admin['username'], 'exam_updated', 'Updated the message included in entry emails.');
-    }
-    return ['ok' => true, 'message' => 'Message saved.', 'email_message' => $message];
-}
-
 function save_exam_basics(array $admin, ?string $examId, array $input): array
 {
     $title = trim((string) ($input['title'] ?? ''));
