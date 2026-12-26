@@ -227,9 +227,7 @@ function commit_import(string $examId, string $adminUsername, array $preview): a
     $groupIds = [];
     try {
     db_tx(static function () use ($examId, $adminUsername, $rows, $renames, $kind, $now, &$imported, &$skipped, &$groupIds): void {
-        if (lock_exam($examId) === null) {
-            throw new RuntimeException('missing-exam');
-        }
+        lock_exam_for_change($examId, ['username' => $adminUsername]);
         foreach ($renames as $rename) {
             if (!is_uuid((string) ($rename['group_id'] ?? ''))) {
                 continue;
@@ -294,8 +292,9 @@ function commit_import(string $examId, string $adminUsername, array $preview): a
         }
     });
     } catch (Throwable $e) {
-        if ($e->getMessage() === 'missing-exam') {
-            return ['ok' => false, 'imported' => 0, 'skipped' => 0, 'groups' => 0, 'message' => 'That exam is not available.'];
+        $lockedOut = exam_lock_failure($e);
+        if ($lockedOut !== null) {
+            return ['ok' => false, 'imported' => 0, 'skipped' => 0, 'groups' => 0, 'message' => $lockedOut];
         }
         throw $e;
     }

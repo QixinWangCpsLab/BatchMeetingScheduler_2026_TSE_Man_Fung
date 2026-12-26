@@ -41,12 +41,18 @@ function dispatch_result_mail(array $result): array
 
 function system_open_round(string $roundId): array
 {
-    $result = db_tx(static function () use ($roundId): array {
-        $peek = db_one('SELECT exam_id FROM exam_round WHERE round_id = ?', [$roundId]);
-        if ($peek === null) {
-            return ['ok' => true, 'mail' => [], 'message' => 'Round was not waiting to open.'];
-        }
-        $exam = lock_exam((string) $peek['exam_id']);
+    $peek = db_one('SELECT exam_id FROM exam_round WHERE round_id = ?', [$roundId]);
+    if ($peek === null) {
+        return ['ok' => true, 'mail' => [], 'message' => 'Round was not waiting to open.'];
+    }
+    try {
+        return db_mutex('exam-mail:' . $peek['exam_id'], static function () use ($roundId): array {
+            $result = db_tx(static function () use ($roundId): array {
+                $fresh = db_one('SELECT exam_id FROM exam_round WHERE round_id = ?', [$roundId]);
+                if ($fresh === null) {
+                    return ['ok' => true, 'mail' => [], 'message' => 'Round was not waiting to open.'];
+                }
+                $exam = lock_exam((string) $fresh['exam_id']);
         if ($exam === null || (string) $exam['status'] === 'completed') {
             return ['ok' => false, 'mail' => [], 'message' => 'That exam is not available.'];
         }
@@ -86,9 +92,17 @@ function system_open_round(string $roundId): array
             'round_opened',
             'Round ' . $round['round_index'] . ' opened on schedule.'
         );
-        return ['ok' => true, 'mail' => $mail, 'message' => 'Round ' . $round['round_index'] . ' is open.', 'exam_id' => $exam['exam_id']];
-    });
-    return dispatch_result_mail($result);
+                return ['ok' => true, 'mail' => $mail, 'message' => 'Round ' . $round['round_index'] . ' is open.', 'exam_id' => $exam['exam_id']];
+            });
+            return dispatch_result_mail($result);
+        });
+    } catch (Throwable $error) {
+        $lockedOut = exam_lock_failure($error);
+        if ($lockedOut !== null) {
+            return ['ok' => false, 'mail' => [], 'message' => $lockedOut];
+        }
+        throw $error;
+    }
 }
 
 function system_close_round(string $roundId): array

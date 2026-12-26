@@ -95,12 +95,7 @@ try {
             respond(['ok' => false, 'message' => 'Save the exam before this step.', 'redirect' => wizard_url('', 1)]);
         }
         if ($action === 'step2') {
-            $existing = db_one('SELECT * FROM exam_round WHERE exam_id = ? AND round_index = 1', [$examId]);
-            if ($existing === null) {
-                $result = add_round_action($admin, $examId, post_str('start_at'), post_str('deadline'));
-            } else {
-                $result = save_round_time($admin, (string) $existing['round_id'], post_str('start_at'), post_str('deadline'));
-            }
+            $result = save_first_round_action($admin, $examId, post_str('start_at'), post_str('deadline'));
             $result['redirect'] = wizard_url($examId, $go === 'stay' ? 2 : 3);
             respond($result);
         }

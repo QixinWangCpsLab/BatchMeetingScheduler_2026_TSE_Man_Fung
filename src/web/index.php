@@ -64,16 +64,37 @@ try {
             if ($errors === []) {
                 $now = hk_now()->format('Y-m-d H:i:s');
                 $hash = password_hash($password, PASSWORD_DEFAULT);
-                db_exec(
-                    'INSERT INTO admin_user
-                        (username, email, password_hash, display_name, role, is_active, created_at, updated_at, last_login_at)
-                     VALUES (?, ?, ?, ?, "prof", 1, ?, ?, ?)',
-                    [$username, $email, $hash, $display, $now, $now, $now]
-                );
-                $admin = db_one('SELECT * FROM admin_user WHERE username = ?', [$username]);
-                establish_teacher($admin);
-                flash('Professor account created.', 'success');
-                redirect_to('admin/index.php');
+                try {
+                    db_mutex('bootstrap-admin', static function () use ($username, $email, $hash, $display, $now): void {
+                        $stillEmpty = (int) db_value('SELECT COUNT(*) FROM admin_user') === 0;
+                        if (!$stillEmpty) {
+                            throw new RuntimeException('not-first');
+                        }
+                        db_exec(
+                            'INSERT INTO admin_user
+                                (username, email, password_hash, display_name, role, is_active, created_at, updated_at, last_login_at)
+                             VALUES (?, ?, ?, ?, "prof", 1, ?, ?, ?)',
+                            [$username, $email, $hash, $display, $now, $now, $now]
+                        );
+                    });
+                } catch (Throwable $e) {
+                    $text = $e->getMessage();
+                    $lockedOut = exam_lock_failure($e);
+                    if ($text === 'not-first' || str_contains($text, 'Duplicate') || str_contains($text, 'PRIMARY') || str_contains($text, 'uq_admin_email')) {
+                        $adminCount = (int) db_value('SELECT COUNT(*) FROM admin_user');
+                        $formError = 'A professor account already exists. Sign in instead.';
+                    } elseif ($lockedOut !== null) {
+                        $formError = $lockedOut;
+                    } else {
+                        throw $e;
+                    }
+                }
+                if ($formError === '') {
+                    $admin = db_one('SELECT * FROM admin_user WHERE username = ?', [$username]);
+                    establish_teacher($admin);
+                    flash('Professor account created.', 'success');
+                    redirect_to('admin/index.php');
+                }
             }
         }
     }

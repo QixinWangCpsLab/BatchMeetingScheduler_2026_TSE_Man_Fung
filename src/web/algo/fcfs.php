@@ -163,6 +163,17 @@ function fcfs_write_run(array $round, array $exam, ?string $actor, bool $close):
     if (($exam['status'] ?? '') === 'completed') {
         return ['ok' => false, 'mail' => [], 'message' => 'This exam is completed.', 'assigned' => 0];
     }
+    // A second automatic close must not insert another match_run. Manual Run now passes $close false and may still assign whoever is left.
+    if ($close && !in_array((string) $round['status'], ['pending', 'open'], true)) {
+        return [
+            'ok' => true,
+            'mail' => [],
+            'message' => 'This round is already closed.',
+            'assigned' => 0,
+            'round_id' => $roundId,
+            'exam_id' => $examId,
+        ];
+    }
     if ($close && in_array((string) $round['status'], ['pending', 'open'], true)) {
         $round['start_at'] = fcfs_store_closed($roundId, (string) $round['start_at'], $now, 'closed');
         $round['closed_at'] = $now;
@@ -272,33 +283,49 @@ function fcfs_write_run(array $round, array $exam, ?string $actor, bool $close):
 
 function fcfs_execute(string $roundId, ?string $actor, bool $close): array
 {
+    $peek = db_one('SELECT exam_id FROM exam_round WHERE round_id = ?', [$roundId]);
+    if ($peek === null) {
+        return ['ok' => false, 'mail' => [], 'message' => 'That round was not found.', 'assigned' => 0];
+    }
     try {
-        $result = db_tx(static function () use ($roundId, $actor, $close): array {
-            $peek = db_one('SELECT exam_id FROM exam_round WHERE round_id = ?', [$roundId]);
-            if ($peek === null) {
-                return ['ok' => false, 'mail' => [], 'message' => 'That round was not found.', 'assigned' => 0];
+        return db_mutex('exam-mail:' . $peek['exam_id'], static function () use ($roundId, $actor, $close): array {
+            $result = db_tx(static function () use ($roundId, $actor, $close): array {
+                $fresh = db_one('SELECT exam_id FROM exam_round WHERE round_id = ?', [$roundId]);
+                if ($fresh === null) {
+                    return ['ok' => false, 'mail' => [], 'message' => 'That round was not found.', 'assigned' => 0];
+                }
+                $exam = lock_exam((string) $fresh['exam_id']);
+                if ($exam === null) {
+                    return ['ok' => false, 'mail' => [], 'message' => 'That exam is not available.', 'assigned' => 0];
+                }
+                if ($actor !== null && $actor !== '') {
+                    $grant = db_one(
+                        'SELECT admin_username FROM exam_admin WHERE exam_id = ? AND admin_username = ?',
+                        [(string) $exam['exam_id'], $actor]
+                    );
+                    if ($grant === null) {
+                        return ['ok' => false, 'mail' => [], 'message' => 'You can no longer manage this exam.', 'assigned' => 0];
+                    }
+                }
+                $round = db_one('SELECT * FROM exam_round WHERE round_id = ? FOR UPDATE', [$roundId]);
+                if ($round === null) {
+                    return ['ok' => false, 'mail' => [], 'message' => 'That round was not found.', 'assigned' => 0];
+                }
+                return fcfs_write_run($round, $exam, $actor, $close);
+            });
+            if (!empty($result['mail']) && function_exists('notify_result_batch')) {
+                $sent = notify_result_batch($result['mail']);
+                if (($sent['failed'] ?? 0) > 0) {
+                    $result['message'] .= ' ' . (int) $sent['failed'] . ' result emails could not be sent.';
+                }
             }
-            $exam = lock_exam((string) $peek['exam_id']);
-            if ($exam === null) {
-                return ['ok' => false, 'mail' => [], 'message' => 'That exam is not available.', 'assigned' => 0];
-            }
-            $round = db_one('SELECT * FROM exam_round WHERE round_id = ? FOR UPDATE', [$roundId]);
-            if ($round === null) {
-                return ['ok' => false, 'mail' => [], 'message' => 'That round was not found.', 'assigned' => 0];
-            }
-            return fcfs_write_run($round, $exam, $actor, $close);
+            return $result;
         });
     } catch (Throwable $error) {
-        if (db_is_conflict($error)) {
-            return ['ok' => false, 'mail' => [], 'message' => 'Someone else just changed this round. Reload and try again.', 'assigned' => 0];
+        $lockedOut = exam_lock_failure($error);
+        if ($lockedOut !== null) {
+            return ['ok' => false, 'mail' => [], 'message' => $lockedOut, 'assigned' => 0];
         }
         throw $error;
     }
-    if (!empty($result['mail']) && function_exists('notify_result_batch')) {
-        $sent = notify_result_batch($result['mail']);
-        if (($sent['failed'] ?? 0) > 0) {
-            $result['message'] .= ' ' . (int) $sent['failed'] . ' result emails could not be sent.';
-        }
-    }
-    return $result;
 }

@@ -161,7 +161,7 @@ try {
             } else {
                 $again = student_has_delivery($examId, (string) $student['student_id']);
                 $result = issue_email_credential($exam, $student, (string) $admin['username'], $again);
-                if (!empty($result['ok'])) {
+                if (!empty($result['ok']) && ($result['status'] ?? '') !== 'skipped') {
                     $result['message'] = 'A new entry password was sent to ' . $student['display_name'] . '.';
                     $result['row'] = (string) $student['student_id'];
                 }

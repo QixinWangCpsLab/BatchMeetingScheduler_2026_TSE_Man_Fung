@@ -50,9 +50,16 @@ try {
                 'id' => (string) $row['group_id'],
                 'name' => (string) $row['display_name'],
                 'seat' => phrase_face((string) $row['start_at'], slot_face($faces, (string) $row['timeslot_id']), '—'),
+                'seat_id' => (string) $row['timeslot_id'],
             ];
         }
-        json_out(['ok' => true, 'group' => (string) $group['display_name'], 'rows' => $rows]);
+        $mine = db_one('SELECT timeslot_id FROM assignment WHERE group_id = ?', [$groupId]);
+        json_out([
+            'ok' => true,
+            'group' => (string) $group['display_name'],
+            'seat_id' => (string) ($mine['timeslot_id'] ?? ''),
+            'rows' => $rows,
+        ]);
     }
     if (($_GET['ajax'] ?? '') === 'assigned') {
         json_out(assigned_payload($exam, $completed, $detailUrl));
@@ -70,11 +77,11 @@ try {
             respond_back(['ok' => false, 'message' => 'That group was not found.'], $back);
         }
         if ($action === 'move_group') {
-            $result = move_group_action($admin, $groupId, post_str('timeslot_id'));
+            $result = move_group_action($admin, $groupId, post_str('timeslot_id'), post_str('from_timeslot_id'));
         } elseif ($action === 'clear_group') {
             $result = clear_group_action($admin, $groupId);
         } elseif ($action === 'swap_groups') {
-            $result = swap_groups_action($admin, $groupId, post_str('other_group_id'));
+            $result = swap_groups_action($admin, $groupId, post_str('other_group_id'), post_str('from_timeslot_id'), post_str('other_timeslot_id'));
         } else {
             $result = ['ok' => false, 'message' => 'That action is not available.'];
         }
@@ -95,6 +102,7 @@ try {
     $body .= '<div id="waiting-empty" hidden></div><table id="waiting-table"></table>';
     $body .= modal_start('move-modal', 'Choose a time slot', 'move_group', ['exam_id' => $examId]);
     $body .= '<input type="hidden" name="group_id" id="move-group" value="">';
+    $body .= '<input type="hidden" name="from_timeslot_id" id="move-from" value="">';
     $body .= '<div id="move-slots" class="slot-choices"></div>';
     $body .= modal_end('Choose a time slot');
     $body .= modal_start('clear-modal', 'Clear this time slot', 'clear_group', ['exam_id' => $examId]);
@@ -103,6 +111,8 @@ try {
     $body .= modal_end('Clear time slot', true);
     $body .= modal_start('swap-modal', 'Swap two groups', 'swap_groups', ['exam_id' => $examId]);
     $body .= '<input type="hidden" name="group_id" id="swap-group" value="">';
+    $body .= '<input type="hidden" name="from_timeslot_id" id="swap-from" value="">';
+    $body .= '<input type="hidden" name="other_timeslot_id" id="swap-other-seat" value="">';
     $body .= '<p id="swap-text"></p>';
     $body .= '<div id="swap-choices"></div>';
     $body .= modal_end('Swap time slots');
@@ -217,6 +227,7 @@ try {
                         toast(data.message || "Could not load this list. Try again", "danger");
                         return;
                     }
+                    document.getElementById("move-from").value = data.seat_id || "";
                     fillSlots(data);
                     bootstrap.Modal.getOrCreateInstance(document.getElementById("move-modal")).show();
                 })
@@ -233,12 +244,15 @@ try {
         }
         function openSwap(groupId, name) {
             document.getElementById("swap-group").value = groupId;
+            document.getElementById("swap-from").value = "";
+            document.getElementById("swap-other-seat").value = "";
             const url = new URL(boot.url, location.href);
             url.searchParams.set("ajax", "partners");
             url.searchParams.set("group", groupId);
             fetch(url, { headers: { Accept: "application/json", "X-Requested-With": "fetch" } })
                 .then(function (response) { return response.json(); })
                 .then(function (data) {
+                    document.getElementById("swap-from").value = data.seat_id || "";
                     const box = document.getElementById("swap-choices");
                     box.replaceChildren();
                     const who = name || data.group || "This group";
@@ -260,7 +274,10 @@ try {
                         input.type = "radio";
                         input.name = "other_group_id";
                         input.value = row.id;
-                        input.addEventListener("change", function () { submit.disabled = false; });
+                        input.addEventListener("change", function () {
+                            document.getElementById("swap-other-seat").value = row.seat_id || "";
+                            submit.disabled = false;
+                        });
                         label.appendChild(input);
                         label.appendChild(document.createTextNode(" " + row.name + " · " + row.seat));
                         box.appendChild(label);
@@ -596,6 +613,7 @@ function slot_choices_payload(array $exam, array $group): array
         'ok' => true,
         'group' => (string) $group['display_name'],
         'verb' => $currentId === '' ? 'Assign' : 'Move',
+        'seat_id' => $currentId,
         'slots' => $out,
     ];
 }

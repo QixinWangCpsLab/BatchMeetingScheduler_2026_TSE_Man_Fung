@@ -78,10 +78,18 @@ function db_exec(string $sql, array $params = []): int
     return $affected;
 }
 
+function db_tx_depth(int $delta = 0): int
+{
+    static $depth = 0;
+    $depth += $delta;
+    return $depth;
+}
+
 function db_tx(callable $work): mixed
 {
     $conn = db();
     $conn->begin_transaction();
+    db_tx_depth(1);
     try {
         $result = $work();
         $conn->commit();
@@ -89,6 +97,8 @@ function db_tx(callable $work): mixed
     } catch (Throwable $e) {
         $conn->rollback();
         throw $e;
+    } finally {
+        db_tx_depth(-1);
     }
 }
 
@@ -98,8 +108,78 @@ function lock_exam(string $examId): ?array
     return db_one('SELECT * FROM exam WHERE exam_id = ? FOR UPDATE', [$examId]);
 }
 
+function lock_exam_for_change(string $examId, ?array $admin, bool $allowCompleted = false): array
+{
+    $exam = lock_exam($examId);
+    if ($exam === null) {
+        throw new RuntimeException('missing-exam');
+    }
+    if (!$allowCompleted && (string) $exam['status'] === 'completed') {
+        throw new RuntimeException('exam-completed');
+    }
+    if ($admin !== null) {
+        $grant = db_one(
+            'SELECT admin_username FROM exam_admin WHERE exam_id = ? AND admin_username = ?',
+            [$examId, (string) $admin['username']]
+        );
+        if ($grant === null) {
+            throw new RuntimeException('exam-revoked');
+        }
+    }
+    return $exam;
+}
+
 function db_is_conflict(Throwable $error): bool
 {
     $text = $error->getMessage();
     return str_contains($text, 'Deadlock') || str_contains($text, 'Lock wait timeout');
+}
+
+function exam_lock_failure(Throwable $error): ?string
+{
+    $text = $error->getMessage();
+    if ($text === 'missing-exam') {
+        return 'That exam is not available.';
+    }
+    if ($text === 'exam-completed') {
+        return 'This exam is completed.';
+    }
+    if ($text === 'exam-revoked') {
+        return 'You can no longer manage this exam.';
+    }
+    if ($text === 'lock-timeout' || db_is_conflict($error)) {
+        return 'Someone else just changed this. Reload and try again.';
+    }
+    return null;
+}
+
+function db_lock_name(string $key): string
+{
+    return 'bms-' . substr(hash('sha256', $key), 0, 32);
+}
+
+function db_mutex(string $key, callable $work): mixed
+{
+    if (db_tx_depth() > 0) {
+        throw new LogicException('Take the named lock before the database transaction.');
+    }
+    static $depth = [];
+    $name = db_lock_name($key);
+    $held = ($depth[$name] ?? 0) > 0;
+    if (!$held) {
+        $got = db_value('SELECT GET_LOCK(?, 20)', [$name]);
+        if ((string) $got !== '1') {
+            throw new RuntimeException('lock-timeout');
+        }
+    }
+    $depth[$name] = ($depth[$name] ?? 0) + 1;
+    try {
+        return $work();
+    } finally {
+        $depth[$name]--;
+        if ($depth[$name] <= 0) {
+            unset($depth[$name]);
+            db_value('SELECT RELEASE_LOCK(?)', [$name]);
+        }
+    }
 }

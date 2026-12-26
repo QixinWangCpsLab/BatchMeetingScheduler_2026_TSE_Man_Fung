@@ -13,9 +13,6 @@ try {
             $next = (string) ($_POST['new_password'] ?? '');
             $confirm = (string) ($_POST['confirm_password'] ?? '');
             $errors = [];
-            if (!password_verify($current, (string) $admin['password_hash'])) {
-                $errors['current_password'] = 'The current password is not correct.';
-            }
             if (!password_rule_ok($next)) {
                 $errors['new_password'] = password_rule_message();
             }
@@ -25,9 +22,35 @@ try {
             if ($errors !== []) {
                 respond(['ok' => false, 'errors' => $errors, 'message' => 'Check the highlighted fields.']);
             }
-            $hash = password_hash($next, PASSWORD_DEFAULT);
-            $now = hk_now()->format('Y-m-d H:i:s');
-            db_exec('UPDATE admin_user SET password_hash = ?, updated_at = ? WHERE username = ?', [$hash, $now, $admin['username']]);
+            try {
+                $hash = db_mutex('admin:' . $admin['username'], static function () use ($admin, $current, $next): string {
+                    return db_tx(static function () use ($admin, $current, $next): string {
+                        $fresh = db_one('SELECT password_hash FROM admin_user WHERE username = ? FOR UPDATE', [$admin['username']]);
+                        if ($fresh === null || !password_verify($current, (string) $fresh['password_hash'])) {
+                            throw new RuntimeException('bad-password');
+                        }
+                        $hash = password_hash($next, PASSWORD_DEFAULT);
+                        db_exec(
+                            'UPDATE admin_user SET password_hash = ?, updated_at = ? WHERE username = ?',
+                            [$hash, hk_now()->format('Y-m-d H:i:s'), $admin['username']]
+                        );
+                        return $hash;
+                    });
+                });
+            } catch (Throwable $e) {
+                if ($e->getMessage() === 'bad-password') {
+                    respond([
+                        'ok' => false,
+                        'errors' => ['current_password' => 'The current password is not correct.'],
+                        'message' => 'Check the highlighted fields.',
+                    ]);
+                }
+                $lockedOut = exam_lock_failure($e);
+                if ($lockedOut !== null) {
+                    respond(['ok' => false, 'message' => $lockedOut]);
+                }
+                throw $e;
+            }
             $admin['password_hash'] = $hash;
             establish_teacher($admin);
             audit_write(null, null, null, (string) $admin['username'], 'password_changed', 'Password updated.');

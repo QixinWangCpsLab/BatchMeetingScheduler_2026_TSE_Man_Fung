@@ -23,33 +23,77 @@ try {
                 respond(['ok' => false, 'message' => 'That account was not found.']);
             }
             $password = generate_student_password();
-            $now = hk_now()->format('Y-m-d H:i:s');
+            $deliveryId = post_str('delivery_id');
+            $decidedAt = hk_now()->format('Y-m-d H:i:s');
             try {
-                db_tx(static function () use ($username, $password, $now): void {
-                    $locked = db_one('SELECT username FROM admin_user WHERE username = ? FOR UPDATE', [$username]);
-                    if ($locked === null) {
-                        throw new RuntimeException('missing-admin');
-                    }
-                    db_exec(
-                        'UPDATE admin_user SET password_hash = ?, updated_at = ? WHERE username = ?',
-                        [password_hash($password, PASSWORD_DEFAULT), $now, $username]
+                $mail = db_mutex('admin:' . $username, static function () use ($admin, $username, $row, $password, $deliveryId, $decidedAt): array {
+                    $latest = db_one(
+                        'SELECT delivery_id, status, requested_at
+                         FROM credential_delivery
+                         WHERE recipient_admin_username = ? AND email_type = "admin_account"
+                         ORDER BY requested_at DESC, delivery_id DESC
+                         LIMIT 1',
+                        [$username]
                     );
+                    if ($latest !== null
+                        && (string) $latest['delivery_id'] !== $deliveryId
+                        && (string) $latest['requested_at'] >= $decidedAt
+                    ) {
+                        if ((string) $latest['status'] === 'sent') {
+                            return ['ok' => true, 'status' => 'sent', 'message' => 'A password email was just sent to ' . $row['email'] . '.'];
+                        }
+                        return ['ok' => false, 'status' => 'failed', 'message' => 'A send for this account just finished. Reload and try again.'];
+                    }
+                    $now = hk_now()->format('Y-m-d H:i:s');
+                    db_tx(static function () use ($username, $password, $now, $deliveryId): void {
+                        $locked = db_one('SELECT username FROM admin_user WHERE username = ? FOR UPDATE', [$username]);
+                        if ($locked === null) {
+                            throw new RuntimeException('missing-admin');
+                        }
+                        if ($deliveryId !== '') {
+                            $owned = db_one(
+                                'SELECT status FROM credential_delivery
+                                 WHERE delivery_id = ? AND recipient_admin_username = ? AND email_type = "admin_account"
+                                 FOR UPDATE',
+                                [$deliveryId, $username]
+                            );
+                            if ($owned === null) {
+                                throw new RuntimeException('missing-delivery');
+                            }
+                            if ((string) $owned['status'] === 'resent') {
+                                throw new RuntimeException('already-resent');
+                            }
+                            if ((string) $owned['status'] === 'failed') {
+                                db_exec(
+                                    'UPDATE credential_delivery SET status = "resent"
+                                     WHERE delivery_id = ? AND recipient_admin_username = ? AND email_type = "admin_account" AND status = "failed"',
+                                    [$deliveryId, $username]
+                                );
+                            }
+                        }
+                        db_exec(
+                            'UPDATE admin_user SET password_hash = ?, updated_at = ? WHERE username = ?',
+                            [password_hash($password, PASSWORD_DEFAULT), $now, $username]
+                        );
+                    });
+                    audit_write(null, null, null, (string) $admin['username'], 'password_resent', 'Resent the password email for ' . $username . '.');
+                    return send_admin_account_mail((string) $admin['username'], $row, $password);
                 });
             } catch (Throwable $e) {
                 if ($e->getMessage() === 'missing-admin') {
                     respond(['ok' => false, 'message' => 'That account was not found.']);
                 }
+                if ($e->getMessage() === 'missing-delivery') {
+                    respond(['ok' => false, 'message' => 'That email was not found.']);
+                }
+                if ($e->getMessage() === 'already-resent') {
+                    respond(['ok' => false, 'message' => 'That email was already resent.']);
+                }
+                $lockedOut = exam_lock_failure($e);
+                if ($lockedOut !== null) {
+                    respond(['ok' => false, 'message' => $lockedOut]);
+                }
                 throw $e;
-            }
-            audit_write(null, null, null, (string) $admin['username'], 'password_resent', 'Resent the password email for ' . $username . '.');
-            $mail = send_admin_account_mail((string) $admin['username'], $row, $password);
-            $deliveryId = post_str('delivery_id');
-            if ($deliveryId !== '') {
-                db_exec(
-                    'UPDATE credential_delivery SET status = "resent"
-                     WHERE delivery_id = ? AND recipient_admin_username = ? AND email_type = "admin_account" AND status = "failed"',
-                    [$deliveryId, $username]
-                );
             }
             respond([
                 'ok' => !empty($mail['ok']),

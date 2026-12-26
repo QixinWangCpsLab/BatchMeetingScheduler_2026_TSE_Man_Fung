@@ -81,20 +81,29 @@ try {
             $password = generate_student_password();
             $now = hk_now()->format('Y-m-d H:i:s');
             try {
-                db_tx(static function () use ($username, $email, $password, $name, $role, $now, $admin): void {
-                    $taken = db_one(
-                        'SELECT username, email FROM admin_user WHERE username = ? OR email = ? FOR UPDATE',
-                        [$username, $email]
-                    );
-                    if ($taken !== null) {
-                        throw new RuntimeException((string) $taken['username'] === $username ? 'name-used' : 'email-used');
-                    }
-                    db_exec(
-                        'INSERT INTO admin_user
-                            (username, email, password_hash, display_name, role, is_active, created_at, updated_at, created_by_admin_username)
-                         VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?)',
-                        [$username, $email, password_hash($password, PASSWORD_DEFAULT), $name, $role, $now, $now, $admin['username']]
-                    );
+                $mail = db_mutex('admin:' . $username, static function () use ($username, $email, $password, $name, $role, $now, $admin): array {
+                    db_tx(static function () use ($username, $email, $password, $name, $role, $now, $admin): void {
+                        $taken = db_one(
+                            'SELECT username, email FROM admin_user WHERE username = ? OR email = ? FOR UPDATE',
+                            [$username, $email]
+                        );
+                        if ($taken !== null) {
+                            throw new RuntimeException((string) $taken['username'] === $username ? 'name-used' : 'email-used');
+                        }
+                        db_exec(
+                            'INSERT INTO admin_user
+                                (username, email, password_hash, display_name, role, is_active, created_at, updated_at, created_by_admin_username)
+                             VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?)',
+                            [$username, $email, password_hash($password, PASSWORD_DEFAULT), $name, $role, $now, $now, $admin['username']]
+                        );
+                    });
+                    audit_write(null, null, null, (string) $admin['username'], 'account_created', 'Created admin account ' . $username . '.');
+                    return send_admin_account_mail((string) $admin['username'], [
+                        'username' => $username,
+                        'email' => $email,
+                        'display_name' => $name,
+                        'role' => $role,
+                    ], $password);
                 });
             } catch (Throwable $e) {
                 $text = $e->getMessage();
@@ -104,18 +113,19 @@ try {
                 if ($text === 'email-used' || str_contains($text, 'uq_admin_email')) {
                     respond(['ok' => false, 'errors' => ['email' => 'That email is already used.'], 'message' => 'That email is already used.']);
                 }
+                $lockedOut = exam_lock_failure($e);
+                if ($lockedOut !== null) {
+                    respond(['ok' => false, 'message' => $lockedOut]);
+                }
                 throw $e;
             }
-            audit_write(null, null, null, (string) $admin['username'], 'account_created', 'Created admin account ' . $username . '.');
-            $mail = send_admin_account_mail((string) $admin['username'], [
-                'username' => $username,
-                'email' => $email,
-                'display_name' => $name,
-                'role' => $role,
-            ], $password);
+            $message = (string) $mail['message'];
+            if (!empty($mail['ok'])) {
+                $message = 'Admin account created. ' . $message;
+            }
             respond([
                 'ok' => true,
-                'message' => (string) $mail['message'],
+                'message' => $message,
                 'redirect' => 'admin/admins.php',
             ]);
         }

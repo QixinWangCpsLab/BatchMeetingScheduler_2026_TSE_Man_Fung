@@ -75,12 +75,11 @@ function open_round_action(array $admin, string $roundId): array
     if ($round['status'] === 'open') {
         return ['ok' => true, 'message' => 'Round ' . $round['round_index'] . ' is already open.', 'exam_id' => $exam['exam_id']];
     }
-    $result = db_tx(static function () use ($admin, $round, $exam): array {
-        $lockedExam = lock_exam((string) $exam['exam_id']);
-        if ($lockedExam === null) {
-            return ['ok' => false, 'mail' => [], 'message' => 'That exam is not available.'];
-        }
-        $locked = db_one('SELECT * FROM exam_round WHERE round_id = ? FOR UPDATE', [$round['round_id']]);
+    try {
+        $result = db_mutex('exam-mail:' . $exam['exam_id'], static function () use ($admin, $round, $exam): array {
+            $result = db_tx(static function () use ($admin, $round, $exam): array {
+                $lockedExam = lock_exam_for_change((string) $exam['exam_id'], $admin);
+                $locked = db_one('SELECT * FROM exam_round WHERE round_id = ? FOR UPDATE', [$round['round_id']]);
         if ($locked === null || (string) $locked['status'] !== 'pending') {
             return ['ok' => true, 'mail' => [], 'message' => 'Round ' . $round['round_index'] . ' is already open.'];
         }
@@ -110,9 +109,17 @@ function open_round_action(array $admin, string $roundId): array
             'round_opened',
             'Round ' . $round['round_index'] . ' opened.'
         );
-        return ['ok' => true, 'mail' => $mail, 'message' => 'Round ' . $round['round_index'] . ' is open.'];
-    });
-    $result = dispatch_result_mail($result);
+                return ['ok' => true, 'mail' => $mail, 'message' => 'Round ' . $round['round_index'] . ' is open.'];
+            });
+            return dispatch_result_mail($result);
+        });
+    } catch (Throwable $e) {
+        $lockedOut = exam_lock_failure($e);
+        if ($lockedOut !== null) {
+            return ['ok' => false, 'message' => $lockedOut];
+        }
+        throw $e;
+    }
     return [
         'ok' => !empty($result['ok']),
         'message' => (string) ($result['message'] ?? 'Round opened.'),
@@ -216,10 +223,7 @@ function save_round_time(array $admin, string $roundId, string $startRaw, string
     }
     try {
         db_tx(static function () use ($admin, $exam, $round, $roundId, $start, $deadline): void {
-            $lockedExam = lock_exam((string) $exam['exam_id']);
-            if ($lockedExam === null) {
-                throw new RuntimeException('missing-exam');
-            }
+            lock_exam_for_change((string) $exam['exam_id'], $admin);
             $locked = db_one('SELECT * FROM exam_round WHERE round_id = ? FOR UPDATE', [$roundId]);
             if ($locked === null || !round_is_future($locked)) {
                 throw new RuntimeException('not-future');
@@ -240,17 +244,15 @@ function save_round_time(array $admin, string $roundId, string $startRaw, string
             );
         });
     } catch (Throwable $e) {
-        if ($e->getMessage() === 'missing-exam') {
-            return ['ok' => false, 'message' => 'That exam is not available.'];
+        $lockedOut = exam_lock_failure($e);
+        if ($lockedOut !== null) {
+            return ['ok' => false, 'message' => $lockedOut];
         }
         if ($e->getMessage() === 'not-future') {
             return ['ok' => false, 'message' => 'Only a round that has not started can change its times.'];
         }
         if ($e->getMessage() === 'has-lists') {
             return ['ok' => false, 'message' => 'Groups have already submitted choices, so this round stays.'];
-        }
-        if (db_is_conflict($e)) {
-            return ['ok' => false, 'message' => 'Someone else just changed this round. Reload and try again.'];
         }
         throw $e;
     }
@@ -283,10 +285,26 @@ function add_round_action(array $admin, string $examId, string $startRaw, string
     }
     $roundId = uuid_v7();
     try {
-        $index = db_tx(static function () use ($admin, $examId, $roundId, $start, $deadline): int {
-            $locked = lock_exam($examId);
-            if ($locked === null || (string) $locked['status'] === 'completed') {
-                throw new RuntimeException('missing-exam');
+        $saved = db_tx(static function () use ($admin, $examId, $roundId, $start, $deadline): array {
+            lock_exam_for_change($examId, $admin);
+            $latest = db_one(
+                'SELECT round_id, round_index, start_at, deadline, status
+                 FROM exam_round WHERE exam_id = ? ORDER BY round_index DESC LIMIT 1 FOR UPDATE',
+                [$examId]
+            );
+            if ($latest !== null
+                && (string) $latest['status'] === 'pending'
+                && (string) $latest['start_at'] === $start
+                && (string) $latest['deadline'] === $deadline
+            ) {
+                $same = (int) db_value('SELECT COUNT(*) FROM preference_submission WHERE round_id = ?', [$latest['round_id']]);
+                if ($same === 0) {
+                    return [
+                        'index' => (int) $latest['round_index'],
+                        'round_id' => (string) $latest['round_id'],
+                        'created' => false,
+                    ];
+                }
             }
             $max = (int) db_value('SELECT COALESCE(MAX(round_index), 0) FROM exam_round WHERE exam_id = ?', [$examId]);
             $index = $max + 1;
@@ -306,21 +324,119 @@ function add_round_action(array $admin, string $examId, string $startRaw, string
                 'round_created',
                 'Round ' . $index . ' added. ' . $waiting . ' groups are still waiting and can choose again. Groups that already have a time slot stay where they are.'
             );
-            return $index;
+            return ['index' => $index, 'round_id' => $roundId, 'created' => true];
         });
     } catch (Throwable $e) {
-        if ($e->getMessage() === 'missing-exam') {
-            return ['ok' => false, 'message' => 'That exam is not available.'];
+        $lockedOut = exam_lock_failure($e);
+        if ($lockedOut !== null) {
+            return ['ok' => false, 'message' => $lockedOut];
         }
         if (str_contains($e->getMessage(), 'uq_exam_round')) {
             return ['ok' => false, 'message' => 'Someone else just added a round. Reload and try again.'];
         }
-        if (db_is_conflict($e)) {
-            return ['ok' => false, 'message' => 'Someone else just changed this exam. Reload and try again.'];
+        throw $e;
+    }
+    $message = !empty($saved['created'])
+        ? 'Round ' . $saved['index'] . ' added.'
+        : 'Round ' . $saved['index'] . ' is already scheduled for that time.';
+    return ['ok' => true, 'message' => $message, 'exam_id' => $examId, 'row' => $saved['round_id']];
+}
+
+function save_first_round_action(array $admin, string $examId, string $startRaw, string $deadlineRaw): array
+{
+    $exam = managed_exam($admin, $examId);
+    if ($exam === null) {
+        return ['ok' => false, 'message' => 'That exam is not available.'];
+    }
+    if ($exam['status'] === 'completed') {
+        return ['ok' => false, 'message' => 'This exam is completed.'];
+    }
+    $start = hk_store($startRaw);
+    $deadline = hk_store($deadlineRaw);
+    $errors = [];
+    if ($start === null) {
+        $errors['start_at'] = 'Choose when the round opens.';
+    }
+    if ($deadline === null) {
+        $errors['deadline'] = 'Choose a deadline.';
+    }
+    if ($start !== null && $deadline !== null && $start >= $deadline) {
+        $errors['deadline'] = 'The deadline must be after the opening time.';
+    }
+    if ($errors !== []) {
+        return ['ok' => false, 'errors' => $errors, 'message' => 'Check the times and try again.'];
+    }
+    $roundId = uuid_v7();
+    try {
+        $saved = db_tx(static function () use ($admin, $examId, $roundId, $start, $deadline): array {
+            lock_exam_for_change($examId, $admin);
+            $existing = db_one(
+                'SELECT * FROM exam_round WHERE exam_id = ? AND round_index = 1 FOR UPDATE',
+                [$examId]
+            );
+            if ($existing === null) {
+                $waiting = count(unassigned_groups($examId));
+                db_exec(
+                    'INSERT INTO exam_round
+                        (round_id, exam_id, round_index, start_at, deadline, status, created_by_admin_username)
+                     VALUES (?, ?, 1, ?, ?, "pending", ?)',
+                    [$roundId, $examId, $start, $deadline, $admin['username']]
+                );
+                touch_exam($examId);
+                audit_write(
+                    $examId,
+                    $roundId,
+                    null,
+                    (string) $admin['username'],
+                    'round_created',
+                    'Round 1 added. ' . $waiting . ' groups are still waiting and can choose again. Groups that already have a time slot stay where they are.'
+                );
+                return ['round_id' => $roundId, 'created' => true];
+            }
+            if ((string) $existing['status'] !== 'pending') {
+                throw new RuntimeException('not-future');
+            }
+            $preferences = (int) db_value('SELECT COUNT(*) FROM preference_submission WHERE round_id = ?', [$existing['round_id']]);
+            if ($preferences > 0) {
+                throw new RuntimeException('has-lists');
+            }
+            db_exec(
+                'UPDATE exam_round SET start_at = ?, deadline = ? WHERE round_id = ?',
+                [$start, $deadline, $existing['round_id']]
+            );
+            touch_exam($examId);
+            audit_write(
+                $examId,
+                (string) $existing['round_id'],
+                null,
+                (string) $admin['username'],
+                'round_time_changed',
+                'Round 1 now opens ' . hk_full($start) . ' and closes ' . hk_full($deadline) . '.'
+            );
+            return ['round_id' => (string) $existing['round_id'], 'created' => false];
+        });
+    } catch (Throwable $e) {
+        $lockedOut = exam_lock_failure($e);
+        if ($lockedOut !== null) {
+            return ['ok' => false, 'message' => $lockedOut];
+        }
+        if ($e->getMessage() === 'not-future') {
+            return ['ok' => false, 'message' => 'Only a round that has not started can change its times.'];
+        }
+        if ($e->getMessage() === 'has-lists') {
+            return ['ok' => false, 'message' => 'Groups have already submitted choices, so this round stays.'];
+        }
+        if (str_contains($e->getMessage(), 'uq_exam_round')) {
+            return ['ok' => false, 'message' => 'Someone else just added a round. Reload and try again.'];
         }
         throw $e;
     }
-    return ['ok' => true, 'message' => 'Round ' . $index . ' added.', 'exam_id' => $examId, 'row' => $roundId];
+    return [
+        'ok' => true,
+        'message' => !empty($saved['created']) ? 'Round 1 added.' : 'Round time updated.',
+        'exam_id' => $examId,
+        'row' => $saved['round_id'],
+    ];
 }
 
 function remove_round_action(array $admin, string $roundId): array
@@ -338,10 +454,7 @@ function remove_round_action(array $admin, string $roundId): array
     }
     try {
         db_tx(static function () use ($admin, $round, $exam): void {
-            $lockedExam = lock_exam((string) $exam['exam_id']);
-            if ($lockedExam === null || (string) $lockedExam['status'] === 'completed') {
-                throw new RuntimeException('missing-exam');
-            }
+            lock_exam_for_change((string) $exam['exam_id'], $admin);
             $locked = db_one('SELECT * FROM exam_round WHERE round_id = ? FOR UPDATE', [$round['round_id']]);
             if ($locked === null || !round_is_future($locked)) {
                 throw new RuntimeException('not-future');
@@ -349,6 +462,10 @@ function remove_round_action(array $admin, string $roundId): array
             $preferences = (int) db_value('SELECT COUNT(*) FROM preference_submission WHERE round_id = ?', [$round['round_id']]);
             if ($preferences > 0) {
                 throw new RuntimeException('has-lists');
+            }
+            $seats = (int) db_value('SELECT COUNT(*) FROM assignment WHERE round_id = ?', [$round['round_id']]);
+            if ($seats > 0) {
+                throw new RuntimeException('has-seats');
             }
             audit_write(
                 (string) $exam['exam_id'],
@@ -362,14 +479,18 @@ function remove_round_action(array $admin, string $roundId): array
             touch_exam((string) $exam['exam_id']);
         });
     } catch (Throwable $e) {
-        if ($e->getMessage() === 'missing-exam') {
-            return ['ok' => false, 'message' => 'That exam is not available.'];
+        $lockedOut = exam_lock_failure($e);
+        if ($lockedOut !== null) {
+            return ['ok' => false, 'message' => $lockedOut];
         }
         if ($e->getMessage() === 'not-future') {
             return ['ok' => false, 'message' => 'Only a round that has not started can be removed.'];
         }
         if ($e->getMessage() === 'has-lists') {
             return ['ok' => false, 'message' => 'Groups have already submitted choices, so this round stays.'];
+        }
+        if ($e->getMessage() === 'has-seats') {
+            return ['ok' => false, 'message' => 'Clear the assigned time slots on this round before removing it.'];
         }
         throw $e;
     }
@@ -443,38 +564,56 @@ function complete_exam_action(array $admin, string $examId, string $typedCode): 
     if ($typedCode !== (string) $exam['exam_code']) {
         return ['ok' => false, 'errors' => ['confirm_code' => 'Type the exam code to confirm.'], 'message' => 'Type the exam code to confirm.'];
     }
-    $now = hk_now()->format('Y-m-d H:i:s');
-    db_tx(static function () use ($admin, $exam, $now): void {
-        $lockedExam = lock_exam((string) $exam['exam_id']);
-        if ($lockedExam === null || (string) $lockedExam['status'] === 'completed') {
-            return;
+    try {
+        $result = db_mutex('exam-mail:' . $examId, static function () use ($admin, $exam, $examId, $typedCode): array {
+            $result = db_tx(static function () use ($admin, $exam, $examId, $typedCode): array {
+                $lockedExam = lock_exam_for_change($examId, $admin, true);
+                if ((string) $lockedExam['status'] === 'completed') {
+                    return ['ok' => false, 'mail' => [], 'message' => 'This exam is already completed.'];
+                }
+                if ($typedCode !== (string) $lockedExam['exam_code']) {
+                    throw new RuntimeException('bad-code');
+                }
+                $open = db_all(
+                    'SELECT * FROM exam_round WHERE exam_id = ? AND status = "open" ORDER BY round_id FOR UPDATE',
+                    [$examId]
+                );
+                $mail = [];
+                foreach ($open as $round) {
+                    $part = fcfs_write_run($round, $lockedExam, (string) $admin['username'], true);
+                    foreach ($part['mail'] ?? [] as $item) {
+                        $mail[] = $item;
+                    }
+                }
+                $now = hk_now()->format('Y-m-d H:i:s');
+                db_exec(
+                    'UPDATE exam SET status = "completed", updated_at = ? WHERE exam_id = ? AND status <> "completed"',
+                    [$now, $examId]
+                );
+                audit_write(
+                    (string) $exam['exam_id'],
+                    null,
+                    null,
+                    (string) $admin['username'],
+                    'exam_completed',
+                    $lockedExam['title'] . ' was marked completed. Students can no longer choose times.'
+                );
+                return ['ok' => true, 'mail' => $mail, 'message' => 'Exam marked completed.'];
+            });
+            return dispatch_result_mail($result);
+        });
+    } catch (Throwable $e) {
+        if ($e->getMessage() === 'bad-code') {
+            return ['ok' => false, 'errors' => ['confirm_code' => 'Type the exam code to confirm.'], 'message' => 'Type the exam code to confirm.'];
         }
-        $open = db_all(
-            'SELECT * FROM exam_round WHERE exam_id = ? AND status = "open" ORDER BY round_id FOR UPDATE',
-            [$exam['exam_id']]
-        );
-        foreach ($open as $round) {
-            fcfs_store_closed((string) $round['round_id'], (string) $round['start_at'], $now, 'closed');
-            audit_write(
-                (string) $exam['exam_id'],
-                (string) $round['round_id'],
-                null,
-                (string) $admin['username'],
-                'round_closed',
-                'Round ' . $round['round_index'] . ' closed because the exam was marked completed.'
-            );
+        $lockedOut = exam_lock_failure($e);
+        if ($lockedOut !== null) {
+            return ['ok' => false, 'message' => $lockedOut];
         }
-        db_exec('UPDATE exam SET status = "completed", updated_at = ? WHERE exam_id = ?', [$now, $exam['exam_id']]);
-        audit_write(
-            (string) $exam['exam_id'],
-            null,
-            null,
-            (string) $admin['username'],
-            'exam_completed',
-            $exam['title'] . ' was marked completed. Students can no longer choose times.'
-        );
-    });
-    return ['ok' => true, 'message' => 'Exam marked completed.', 'exam_id' => $examId];
+        throw $e;
+    }
+    $result['exam_id'] = $examId;
+    return $result;
 }
 
 function delete_draft_action(array $admin, string $examId, string $typedCode): array
@@ -500,8 +639,8 @@ function delete_draft_action(array $admin, string $examId, string $typedCode): a
     }
     try {
         db_tx(static function () use ($admin, $exam, $examId): void {
-            $locked = lock_exam($examId);
-            if ($locked === null || (string) $locked['status'] !== 'draft') {
+            $locked = lock_exam_for_change($examId, $admin, true);
+            if ((string) $locked['status'] !== 'draft') {
                 throw new RuntimeException('not-draft');
             }
             $studentsNow = (int) db_value('SELECT COUNT(*) FROM student_account WHERE exam_id = ?', [$examId]);
@@ -524,6 +663,10 @@ function delete_draft_action(array $admin, string $examId, string $typedCode): a
             db_exec('DELETE FROM exam WHERE exam_id = ?', [$examId]);
         });
     } catch (Throwable $e) {
+        $lockedOut = exam_lock_failure($e);
+        if ($lockedOut !== null) {
+            return ['ok' => false, 'message' => $lockedOut];
+        }
         if ($e->getMessage() === 'not-draft') {
             return ['ok' => false, 'message' => 'Only a draft with no students can be deleted.'];
         }
@@ -577,10 +720,8 @@ function add_timeslots_action(array $admin, string $examId, array $input): array
         return ['ok' => false, 'message' => $plan['message']];
     }
     try {
-        db_tx(static function () use ($examId, $plan): void {
-            if (lock_exam($examId) === null) {
-                throw new RuntimeException('missing-exam');
-            }
+        db_tx(static function () use ($admin, $examId, $plan): void {
+            lock_exam_for_change($examId, $admin);
             $clash = session_name_clash($examId, $plan['rows']);
             if ($clash !== null) {
                 throw new RuntimeException('session-clash:' . $clash);
@@ -593,10 +734,11 @@ function add_timeslots_action(array $admin, string $examId, array $input): array
             }
         });
     } catch (Throwable $e) {
-        $text = $e->getMessage();
-        if ($text === 'missing-exam') {
-            return ['ok' => false, 'message' => 'That exam is not available.'];
+        $lockedOut = exam_lock_failure($e);
+        if ($lockedOut !== null) {
+            return ['ok' => false, 'message' => $lockedOut];
         }
+        $text = $e->getMessage();
         if (str_starts_with($text, 'session-clash:')) {
             return ['ok' => false, 'message' => substr($text, 14)];
         }
@@ -617,6 +759,65 @@ function add_timeslots_action(array $admin, string $examId, array $input): array
     return ['ok' => true, 'message' => 'Added ' . $plan['total'] . ' time slots.', 'exam_id' => $examId];
 }
 
+function delete_free_timeslots(array $admin, string $examId, array $timeslotIds, bool $draftOnly): array
+{
+    $ids = [];
+    foreach ($timeslotIds as $timeslotId) {
+        if (!is_string($timeslotId)) {
+            continue;
+        }
+        $timeslotId = trim($timeslotId);
+        if ($timeslotId !== '') {
+            $ids[$timeslotId] = true;
+        }
+    }
+    $ids = array_keys($ids);
+    sort($ids, SORT_STRING);
+    if ($ids === []) {
+        return ['ok' => false, 'removed' => 0, 'blocked' => 0, 'message' => 'Select at least one time slot.'];
+    }
+    $removed = 0;
+    $blocked = 0;
+    $kept = [];
+    try {
+        db_tx(static function () use ($admin, $examId, $ids, $draftOnly, &$removed, &$blocked, &$kept): void {
+            $locked = lock_exam_for_change($examId, $admin);
+            if ($draftOnly && (string) $locked['status'] !== 'draft') {
+                throw new RuntimeException('not-draft');
+            }
+            $placeholders = implode(',', array_fill(0, count($ids), '?'));
+            $slots = db_all(
+                'SELECT timeslot_id, start_at, end_at, label FROM exam_timeslot WHERE exam_id = ? AND timeslot_id IN (' . $placeholders . ') ORDER BY timeslot_id FOR UPDATE',
+                array_merge([$examId], $ids)
+            );
+            foreach ($slots as $slot) {
+                $timeslotId = (string) $slot['timeslot_id'];
+                if (timeslot_is_used($timeslotId)) {
+                    $blocked++;
+                    continue;
+                }
+                db_exec('DELETE FROM exam_timeslot WHERE timeslot_id = ? AND exam_id = ?', [$timeslotId, $examId]);
+                $kept[] = $slot;
+                $removed++;
+            }
+        });
+    } catch (Throwable $e) {
+        if ($e->getMessage() === 'not-draft') {
+            return ['ok' => false, 'removed' => 0, 'blocked' => 0, 'message' => 'Time slots can only be removed from the draft before the exam opens.'];
+        }
+        $lockedOut = exam_lock_failure($e);
+        if ($lockedOut !== null) {
+            return ['ok' => false, 'removed' => 0, 'blocked' => 0, 'message' => $lockedOut];
+        }
+        $text = $e->getMessage();
+        if (str_contains($text, 'foreign key constraint') || str_contains($text, 'Cannot delete or update a parent row')) {
+            return ['ok' => false, 'removed' => 0, 'blocked' => 0, 'message' => 'A group has already used this time slot.'];
+        }
+        throw $e;
+    }
+    return ['ok' => true, 'removed' => $removed, 'blocked' => $blocked, 'slots' => $kept];
+}
+
 function remove_timeslot_action(array $admin, string $timeslotId, bool $draftOnly): array
 {
     $slot = db_one('SELECT * FROM exam_timeslot WHERE timeslot_id = ?', [$timeslotId]);
@@ -630,10 +831,16 @@ function remove_timeslot_action(array $admin, string $timeslotId, bool $draftOnl
     if ($draftOnly && $exam['status'] !== 'draft') {
         return ['ok' => false, 'message' => 'Time slots can only be removed from the draft before the exam opens.'];
     }
-    if (timeslot_is_used($timeslotId)) {
-        return ['ok' => false, 'message' => 'A group has already used this time slot.'];
+    $deleted = delete_free_timeslots($admin, (string) $exam['exam_id'], [$timeslotId], $draftOnly);
+    if (empty($deleted['ok'])) {
+        return ['ok' => false, 'message' => (string) $deleted['message']];
     }
-    db_exec('DELETE FROM exam_timeslot WHERE timeslot_id = ?', [$timeslotId]);
+    if ((int) $deleted['removed'] < 1) {
+        return ['ok' => false, 'message' => (int) $deleted['blocked'] > 0
+            ? 'A group has already used this time slot.'
+            : 'That time slot was not found.'];
+    }
+    $gone = $deleted['slots'][0] ?? $slot;
     touch_exam((string) $exam['exam_id']);
     audit_write(
         (string) $exam['exam_id'],
@@ -641,9 +848,9 @@ function remove_timeslot_action(array $admin, string $timeslotId, bool $draftOnl
         null,
         (string) $admin['username'],
         'timeslot_removed',
-        (trim((string) ($slot['label'] ?? '')) === ''
-            ? 'Removed the time slot at ' . hk_range((string) $slot['start_at'], (string) $slot['end_at']) . '.'
-            : 'Removed ' . trim((string) $slot['label']) . ' at ' . hk_range((string) $slot['start_at'], (string) $slot['end_at']) . '.')
+        (trim((string) ($gone['label'] ?? '')) === ''
+            ? 'Removed the time slot at ' . hk_range((string) $gone['start_at'], (string) $gone['end_at']) . '.'
+            : 'Removed ' . trim((string) $gone['label']) . ' at ' . hk_range((string) $gone['start_at'], (string) $gone['end_at']) . '.')
     );
     return ['ok' => true, 'message' => 'Time slot removed.', 'exam_id' => $exam['exam_id']];
 }
@@ -657,39 +864,12 @@ function remove_timeslots_action(array $admin, string $examId, array $timeslotId
     if ($draftOnly && $exam['status'] !== 'draft') {
         return ['ok' => false, 'message' => 'Time slots can only be removed from the draft before the exam opens.'];
     }
-    $ids = [];
-    foreach ($timeslotIds as $timeslotId) {
-        if (!is_string($timeslotId)) {
-            continue;
-        }
-        $timeslotId = trim($timeslotId);
-        if ($timeslotId !== '') {
-            $ids[$timeslotId] = true;
-        }
+    $deleted = delete_free_timeslots($admin, $examId, $timeslotIds, $draftOnly);
+    if (empty($deleted['ok'])) {
+        return ['ok' => false, 'message' => (string) $deleted['message']];
     }
-    $ids = array_keys($ids);
-    if ($ids === []) {
-        return ['ok' => false, 'message' => 'Select at least one time slot.'];
-    }
-    $removed = 0;
-    $blocked = 0;
-    db_tx(static function () use ($examId, $ids, &$removed, &$blocked): void {
-        foreach ($ids as $timeslotId) {
-            $slot = db_one(
-                'SELECT timeslot_id FROM exam_timeslot WHERE timeslot_id = ? AND exam_id = ?',
-                [$timeslotId, $examId]
-            );
-            if ($slot === null) {
-                continue;
-            }
-            if (timeslot_is_used($timeslotId)) {
-                $blocked++;
-                continue;
-            }
-            db_exec('DELETE FROM exam_timeslot WHERE timeslot_id = ? AND exam_id = ?', [$timeslotId, $examId]);
-            $removed++;
-        }
-    });
+    $removed = (int) $deleted['removed'];
+    $blocked = (int) $deleted['blocked'];
     if ($removed < 1) {
         return ['ok' => false, 'message' => $blocked > 0
             ? 'A group has already used the selected time slots.'
@@ -765,9 +945,7 @@ function replace_timeslot_action(array $admin, string $timeslotId, string $start
     $newId = uuid_v7();
     try {
         db_tx(static function () use ($admin, $exam, $timeslotId, $start, $end, $newId): void {
-            if (lock_exam((string) $exam['exam_id']) === null) {
-                throw new RuntimeException('slot-missing');
-            }
+            lock_exam_for_change((string) $exam['exam_id'], $admin);
             $locked = db_one('SELECT * FROM exam_timeslot WHERE timeslot_id = ? FOR UPDATE', [$timeslotId]);
             if ($locked === null || (string) $locked['exam_id'] !== (string) $exam['exam_id']) {
                 throw new RuntimeException('slot-missing');
@@ -813,6 +991,10 @@ function replace_timeslot_action(array $admin, string $timeslotId, string $start
             touch_exam((string) $exam['exam_id']);
         });
     } catch (Throwable $e) {
+        $lockedOut = exam_lock_failure($e);
+        if ($lockedOut !== null) {
+            return ['ok' => false, 'message' => $lockedOut];
+        }
         $text = $e->getMessage();
         if ($text === 'slot-missing') {
             return ['ok' => false, 'message' => 'That time slot was not found.'];
@@ -860,9 +1042,7 @@ function rename_session_action(array $admin, string $timeslotId, string $rawLabe
     }
     try {
         $result = db_tx(static function () use ($admin, $exam, $timeslotId, $newLabel): array {
-            if (lock_exam((string) $exam['exam_id']) === null) {
-                throw new RuntimeException('slot-missing');
-            }
+            lock_exam_for_change((string) $exam['exam_id'], $admin);
             $locked = db_one('SELECT * FROM exam_timeslot WHERE timeslot_id = ? FOR UPDATE', [$timeslotId]);
             if ($locked === null || (string) $locked['exam_id'] !== (string) $exam['exam_id']) {
                 throw new RuntimeException('slot-missing');
@@ -920,6 +1100,10 @@ function rename_session_action(array $admin, string $timeslotId, string $rawLabe
             return ['message' => $sentence];
         });
     } catch (Throwable $e) {
+        $lockedOut = exam_lock_failure($e);
+        if ($lockedOut !== null) {
+            return ['ok' => false, 'message' => $lockedOut];
+        }
         $text = $e->getMessage();
         if ($text === 'slot-missing') {
             return ['ok' => false, 'message' => 'That time slot was not found.'];
@@ -955,9 +1139,7 @@ function delete_group_action(array $admin, string $groupId, string $typed): arra
     $examId = (string) $context['exam']['exam_id'];
     try {
         db_tx(static function () use ($admin, $examId, $groupId, $name): void {
-            if (lock_exam($examId) === null) {
-                throw new RuntimeException('missing');
-            }
+            lock_exam_for_change($examId, $admin);
             $locked = db_one(
                 'SELECT group_id FROM project_group WHERE group_id = ? AND exam_id = ? FOR UPDATE',
                 [$groupId, $examId]
@@ -981,6 +1163,10 @@ function delete_group_action(array $admin, string $groupId, string $typed): arra
             touch_exam($examId);
         });
     } catch (Throwable $e) {
+        $lockedOut = exam_lock_failure($e);
+        if ($lockedOut !== null) {
+            return ['ok' => false, 'message' => $lockedOut];
+        }
         if ($e->getMessage() === 'seated') {
             return ['ok' => false, 'message' => 'Clear this group\'s time slot before deleting the group.'];
         }
@@ -1050,9 +1236,7 @@ function add_group_action(array $admin, string $examId, string $name, array $raw
     $now = hk_now()->format('Y-m-d H:i:s');
     try {
         db_tx(static function () use ($admin, $examId, $name, $rows, $groupId, $now): void {
-            if (lock_exam($examId) === null) {
-                throw new RuntimeException('missing-exam');
-            }
+            lock_exam_for_change($examId, $admin);
             foreach ($rows as $row) {
                 $exists = db_one(
                     'SELECT student_id FROM student_account WHERE exam_id = ? AND student_id = ? FOR UPDATE',
@@ -1098,10 +1282,11 @@ function add_group_action(array $admin, string $examId, string $name, array $raw
             );
         });
     } catch (Throwable $e) {
-        $text = $e->getMessage();
-        if ($text === 'missing-exam') {
-            return ['ok' => false, 'message' => 'That exam is not available.'];
+        $lockedOut = exam_lock_failure($e);
+        if ($lockedOut !== null) {
+            return ['ok' => false, 'message' => $lockedOut];
         }
+        $text = $e->getMessage();
         if (str_starts_with($text, 'dup:')) {
             return ['ok' => false, 'message' => substr($text, 4) . ' is already in this exam.'];
         }
@@ -1113,7 +1298,7 @@ function add_group_action(array $admin, string $examId, string $name, array $raw
     return ['ok' => true, 'message' => $name . ' was added. No entry email was sent.', 'exam_id' => $examId, 'row' => $groupId];
 }
 
-function move_group_action(array $admin, string $groupId, string $timeslotId): array
+function move_group_action(array $admin, string $groupId, string $timeslotId, string $expectedTimeslotId): array
 {
     $group = db_one('SELECT * FROM project_group WHERE group_id = ?', [$groupId]);
     if ($group === null) {
@@ -1126,16 +1311,18 @@ function move_group_action(array $admin, string $groupId, string $timeslotId): a
     if ($exam['status'] === 'completed') {
         return ['ok' => false, 'message' => 'This exam is completed.'];
     }
-    $round = latest_round((string) $exam['exam_id']);
-    if ($round === null) {
-        return ['ok' => false, 'message' => 'Add a round before assigning a time slot.'];
-    }
     try {
-        $message = db_tx(static function () use ($admin, $group, $exam, $round, $timeslotId): array {
-            if (lock_exam((string) $exam['exam_id']) === null) {
-                throw new RuntimeException('slot-missing');
-            }
-            $slot = db_one('SELECT * FROM exam_timeslot WHERE timeslot_id = ? AND exam_id = ? FOR UPDATE', [$timeslotId, $exam['exam_id']]);
+        return db_mutex('exam-mail:' . $exam['exam_id'], static function () use ($admin, $group, $exam, $timeslotId, $expectedTimeslotId): array {
+            $message = db_tx(static function () use ($admin, $group, $exam, $timeslotId, $expectedTimeslotId): array {
+                lock_exam_for_change((string) $exam['exam_id'], $admin);
+                $round = db_one(
+                    'SELECT * FROM exam_round WHERE exam_id = ? ORDER BY round_index DESC LIMIT 1 FOR UPDATE',
+                    [$exam['exam_id']]
+                );
+                if ($round === null) {
+                    throw new RuntimeException('no-round');
+                }
+                $slot = db_one('SELECT * FROM exam_timeslot WHERE timeslot_id = ? AND exam_id = ? FOR UPDATE', [$timeslotId, $exam['exam_id']]);
             if ($slot === null) {
                 throw new RuntimeException('slot-missing');
             }
@@ -1150,6 +1337,10 @@ function move_group_action(array $admin, string $groupId, string $timeslotId): a
                 throw new RuntimeException('taken:' . $occupant['display_name']);
             }
             $current = db_one('SELECT * FROM assignment WHERE group_id = ? FOR UPDATE', [$group['group_id']]);
+            $currentId = $current === null ? '' : (string) $current['timeslot_id'];
+            if ($currentId !== $expectedTimeslotId && $currentId !== $timeslotId) {
+                throw new RuntimeException('stale-seat');
+            }
             if ($current !== null && (string) $current['timeslot_id'] === $timeslotId) {
                 return ['message' => 'That group is already in this time slot.', 'moved' => false, 'before' => '', 'same' => true];
             }
@@ -1185,11 +1376,33 @@ function move_group_action(array $admin, string $groupId, string $timeslotId): a
                 'assignment_changed',
                 $sentence
             );
-            touch_exam((string) $exam['exam_id']);
-            return ['message' => $sentence, 'moved' => $current !== null, 'before' => $before];
+                touch_exam((string) $exam['exam_id']);
+                return ['message' => $sentence, 'moved' => $current !== null, 'before' => $before];
+            });
+            $mail = ['sent' => 0, 'failed' => 0];
+            if (empty($message['same'])) {
+                if (!empty($message['moved'])) {
+                    $mail = notify_time_change($exam, (string) $group['group_id'], (string) $message['before'], $timeslotId, (string) $admin['username']);
+                } else {
+                    $mail = notify_result($exam, (string) $group['group_id'], $timeslotId, (string) $admin['username']);
+                }
+            }
+            return [
+                'ok' => true,
+                'message' => (string) $message['message'] . mail_outcome_sentence($mail),
+                'exam_id' => $exam['exam_id'],
+                'row' => (string) $group['group_id'],
+            ];
         });
     } catch (Throwable $e) {
+        $lockedOut = exam_lock_failure($e);
+        if ($lockedOut !== null) {
+            return ['ok' => false, 'message' => $lockedOut];
+        }
         $text = $e->getMessage();
+        if ($text === 'no-round') {
+            return ['ok' => false, 'message' => 'Add a round before assigning a time slot.'];
+        }
         if (str_starts_with($text, 'taken:')) {
             $name = substr($text, 6);
             return ['ok' => false, 'message' => $name . ' took this time slot a moment ago. Choose another time slot.', 'refresh' => true];
@@ -1200,25 +1413,14 @@ function move_group_action(array $admin, string $groupId, string $timeslotId): a
         if ($text === 'slot-missing') {
             return ['ok' => false, 'message' => 'That time slot was not found.'];
         }
+        if ($text === 'stale-seat') {
+            return ['ok' => false, 'message' => 'Someone else just changed this. Reload and try again.', 'refresh' => true];
+        }
         throw $e;
     }
-    $mail = ['sent' => 0, 'failed' => 0];
-    if (empty($message['same'])) {
-        if (!empty($message['moved'])) {
-            $mail = notify_time_change($exam, (string) $group['group_id'], (string) $message['before'], $timeslotId, (string) $admin['username']);
-        } else {
-            $mail = notify_result($exam, (string) $group['group_id'], $timeslotId, (string) $admin['username']);
-        }
-    }
-    return [
-        'ok' => true,
-        'message' => (string) $message['message'] . mail_outcome_sentence($mail),
-        'exam_id' => $exam['exam_id'],
-        'row' => $groupId,
-    ];
 }
 
-function swap_groups_action(array $admin, string $leftId, string $rightId): array
+function swap_groups_action(array $admin, string $leftId, string $rightId, string $expectedLeft, string $expectedRight): array
 {
     if ($leftId === $rightId) {
         return ['ok' => false, 'message' => 'Choose two different groups.'];
@@ -1236,10 +1438,9 @@ function swap_groups_action(array $admin, string $leftId, string $rightId): arra
         return ['ok' => false, 'message' => 'This exam is completed.'];
     }
     try {
-        $swapped = db_tx(static function () use ($admin, $exam, $left, $right): array {
-            if (lock_exam((string) $exam['exam_id']) === null) {
-                throw new RuntimeException('missing-seat');
-            }
+        return db_mutex('exam-mail:' . $exam['exam_id'], static function () use ($admin, $exam, $left, $right, $leftId, $rightId, $expectedLeft, $expectedRight): array {
+            $swapped = db_tx(static function () use ($admin, $exam, $left, $right, $expectedLeft, $expectedRight): array {
+                lock_exam_for_change((string) $exam['exam_id'], $admin);
             $firstId = (string) $left['group_id'];
             $secondId = (string) $right['group_id'];
             if ($secondId < $firstId) {
@@ -1251,6 +1452,9 @@ function swap_groups_action(array $admin, string $leftId, string $rightId): arra
             $second = db_one('SELECT * FROM assignment WHERE group_id = ? FOR UPDATE', [$right['group_id']]);
             if ($first === null || $second === null) {
                 throw new RuntimeException('missing-seat');
+            }
+            if ((string) $first['timeslot_id'] !== $expectedLeft || (string) $second['timeslot_id'] !== $expectedRight) {
+                throw new RuntimeException('stale-seat');
             }
             db_one('SELECT timeslot_id FROM exam_timeslot WHERE timeslot_id = ? FOR UPDATE', [$first['timeslot_id']]);
             db_one('SELECT timeslot_id FROM exam_timeslot WHERE timeslot_id = ? FOR UPDATE', [$second['timeslot_id']]);
@@ -1275,30 +1479,38 @@ function swap_groups_action(array $admin, string $leftId, string $rightId): arra
                 'assignment_changed',
                 'Swapped ' . $left['display_name'] . ' and ' . $right['display_name'] . '.'
             );
-            touch_exam((string) $exam['exam_id']);
-            return [
-                'left_before' => $beforeLeft,
-                'right_before' => $beforeRight,
-                'left_slot' => (string) $second['timeslot_id'],
-                'right_slot' => (string) $first['timeslot_id'],
-            ];
+                touch_exam((string) $exam['exam_id']);
+                return [
+                    'left_before' => $beforeLeft,
+                    'right_before' => $beforeRight,
+                    'left_slot' => (string) $second['timeslot_id'],
+                    'right_slot' => (string) $first['timeslot_id'],
+                ];
+            });
+            $leftMail = notify_time_change($exam, $leftId, $swapped['left_before'], $swapped['left_slot'], (string) $admin['username']);
+            $rightMail = notify_time_change($exam, $rightId, $swapped['right_before'], $swapped['right_slot'], (string) $admin['username']);
+            $failed = (int) $leftMail['failed'] + (int) $rightMail['failed'];
+            $message = 'Swapped ' . $left['display_name'] . ' and ' . $right['display_name'] . '.';
+            if ($failed > 0) {
+                $message .= ' Some emails could not be sent.';
+            } elseif ((int) $leftMail['sent'] + (int) $rightMail['sent'] > 0) {
+                $message .= ' Both groups were emailed.';
+            }
+            return ['ok' => true, 'message' => $message, 'exam_id' => $exam['exam_id'], 'row' => $leftId];
         });
     } catch (Throwable $e) {
+        $lockedOut = exam_lock_failure($e);
+        if ($lockedOut !== null) {
+            return ['ok' => false, 'message' => $lockedOut];
+        }
         if ($e->getMessage() === 'missing-seat') {
             return ['ok' => false, 'message' => 'Both groups need a time slot before they can swap.'];
         }
+        if ($e->getMessage() === 'stale-seat') {
+            return ['ok' => false, 'message' => 'Someone else just changed this. Reload and try again.', 'refresh' => true];
+        }
         throw $e;
     }
-    $leftMail = notify_time_change($exam, $leftId, $swapped['left_before'], $swapped['left_slot'], (string) $admin['username']);
-    $rightMail = notify_time_change($exam, $rightId, $swapped['right_before'], $swapped['right_slot'], (string) $admin['username']);
-    $failed = (int) $leftMail['failed'] + (int) $rightMail['failed'];
-    $message = 'Swapped ' . $left['display_name'] . ' and ' . $right['display_name'] . '.';
-    if ($failed > 0) {
-        $message .= ' Some emails could not be sent.';
-    } else {
-        $message .= ' Both groups were emailed.';
-    }
-    return ['ok' => true, 'message' => $message, 'exam_id' => $exam['exam_id'], 'row' => $leftId];
 }
 
 function clear_group_action(array $admin, string $groupId): array
@@ -1315,10 +1527,9 @@ function clear_group_action(array $admin, string $groupId): array
         return ['ok' => false, 'message' => 'This exam is completed.'];
     }
     try {
-        db_tx(static function () use ($admin, $group, $exam, $groupId): void {
-            if (lock_exam((string) $exam['exam_id']) === null) {
-                throw new RuntimeException('missing');
-            }
+        db_mutex('exam-mail:' . $exam['exam_id'], static function () use ($admin, $group, $exam, $groupId): void {
+            db_tx(static function () use ($admin, $group, $exam, $groupId): void {
+                lock_exam_for_change((string) $exam['exam_id'], $admin);
             $lockedGroup = db_one(
                 'SELECT group_id FROM project_group WHERE group_id = ? AND exam_id = ? FOR UPDATE',
                 [$groupId, $exam['exam_id']]
@@ -1340,18 +1551,20 @@ function clear_group_action(array $admin, string $groupId): array
                 null,
                 (string) $admin['username'],
                 'assignment_cleared',
-                'Cleared the time slot for ' . $group['display_name'] . '.'
+                    'Cleared the time slot for ' . $group['display_name'] . '.'
             );
+            });
         });
     } catch (Throwable $e) {
+        $lockedOut = exam_lock_failure($e);
+        if ($lockedOut !== null) {
+            return ['ok' => false, 'message' => $lockedOut];
+        }
         if ($e->getMessage() === 'waiting') {
             return ['ok' => false, 'message' => 'That group is already waiting.'];
         }
         if ($e->getMessage() === 'missing') {
             return ['ok' => false, 'message' => 'That group was not found.'];
-        }
-        if (db_is_conflict($e)) {
-            return ['ok' => false, 'message' => 'Someone else just changed this time. Reload and try again.'];
         }
         throw $e;
     }
@@ -1468,12 +1681,48 @@ function save_exam_basics(array $admin, ?string $examId, array $input): array
         audit_write($examId, null, null, (string) $admin['username'], 'exam_created', 'Created ' . $title . ' (' . $code . ').');
         return ['ok' => true, 'message' => 'Draft saved.', 'exam_id' => $examId];
     }
-    db_exec(
-        'UPDATE exam
-         SET exam_code = ?, title = ?, subject = ?, slot_length_min = ?, preference_limit = ?, acceptance_mode = ?, updated_at = ?
-         WHERE exam_id = ?',
-        [$code, $title, $subject, $slotLength, $limit, $mode, $now, $examId]
-    );
+    try {
+        db_tx(static function () use ($admin, $examId, $code, $title, $subject, $slotLength, $limit, $mode, $now): void {
+            $locked = lock_exam_for_change((string) $examId, $admin, true);
+            if ((string) $locked['status'] !== 'draft') {
+                throw new RuntimeException('not-draft');
+            }
+            if ($mode !== (string) $locked['acceptance_mode']) {
+                $submissions = (int) db_value(
+                    'SELECT COUNT(*) FROM preference_submission ps JOIN exam_round r ON r.round_id = ps.round_id WHERE r.exam_id = ?',
+                    [$examId]
+                );
+                if ($submissions > 0) {
+                    throw new RuntimeException('mode-frozen');
+                }
+            }
+            db_exec(
+                'UPDATE exam
+                 SET exam_code = ?, title = ?, subject = ?, slot_length_min = ?, preference_limit = ?, acceptance_mode = ?, updated_at = ?
+                 WHERE exam_id = ? AND status = "draft"',
+                [$code, $title, $subject, $slotLength, $limit, $mode, $now, $examId]
+            );
+        });
+    } catch (Throwable $e) {
+        if ($e->getMessage() === 'not-draft') {
+            return ['ok' => false, 'message' => 'This exam is already set up.'];
+        }
+        if ($e->getMessage() === 'mode-frozen') {
+            return [
+                'ok' => false,
+                'errors' => ['acceptance_mode' => 'Groups have already submitted choices, so this cannot change.'],
+                'message' => 'Groups have already submitted choices, so this cannot change.',
+            ];
+        }
+        $lockedOut = exam_lock_failure($e);
+        if ($lockedOut !== null) {
+            return ['ok' => false, 'message' => $lockedOut];
+        }
+        if (str_contains($e->getMessage(), 'uq_exam_code')) {
+            return ['ok' => false, 'errors' => ['exam_code' => 'That entry code is already used.'], 'message' => 'That entry code is already used.'];
+        }
+        throw $e;
+    }
     audit_write((string) $examId, null, null, (string) $admin['username'], 'exam_updated', 'Updated the details for ' . $title . '.');
     return ['ok' => true, 'message' => 'Draft saved.', 'exam_id' => $examId];
 }
@@ -1502,11 +1751,31 @@ function save_exam_labels(array $admin, string $examId, array $input): array
     if ($errors !== []) {
         return ['ok' => false, 'errors' => $errors, 'message' => 'Check the highlighted fields.'];
     }
-    db_exec(
-        'UPDATE exam SET title = ?, subject = ?, updated_at = ? WHERE exam_id = ?',
-        [$title, $subject, hk_now()->format('Y-m-d H:i:s'), $examId]
-    );
-    audit_write($examId, null, null, (string) $admin['username'], 'exam_updated', 'Updated the title and subject for ' . $title . '.');
+    try {
+        db_tx(static function () use ($admin, $examId, $title, $subject): void {
+            $locked = lock_exam_for_change($examId, $admin, true);
+            if ((string) $locked['status'] === 'draft') {
+                throw new RuntimeException('still-draft');
+            }
+            if ((string) $locked['status'] === 'completed') {
+                throw new RuntimeException('exam-completed');
+            }
+            db_exec(
+                'UPDATE exam SET title = ?, subject = ?, updated_at = ? WHERE exam_id = ? AND status = "active"',
+                [$title, $subject, hk_now()->format('Y-m-d H:i:s'), $examId]
+            );
+            audit_write($examId, null, null, (string) $admin['username'], 'exam_updated', 'Updated the title and subject for ' . $title . '.');
+        });
+    } catch (Throwable $e) {
+        if ($e->getMessage() === 'still-draft') {
+            return ['ok' => false, 'message' => 'Change the title and subject from the setup steps while this exam is a draft.'];
+        }
+        $lockedOut = exam_lock_failure($e);
+        if ($lockedOut !== null) {
+            return ['ok' => false, 'message' => $lockedOut];
+        }
+        throw $e;
+    }
     return ['ok' => true, 'message' => 'Title and subject saved.', 'exam_id' => $examId];
 }
 
@@ -1524,23 +1793,42 @@ function grant_admin_action(array $admin, string $examId, string $username): arr
     if ($target === null) {
         return ['ok' => false, 'message' => 'No other active admin has that name.'];
     }
-    $exists = db_one('SELECT admin_username FROM exam_admin WHERE exam_id = ? AND admin_username = ?', [$examId, $username]);
-    if ($exists !== null) {
+    $now = hk_now()->format('Y-m-d H:i:s');
+    try {
+        $already = db_tx(static function () use ($admin, $examId, $username, $target, $now): bool {
+            lock_exam_for_change($examId, $admin, true);
+            $exists = db_one('SELECT admin_username FROM exam_admin WHERE exam_id = ? AND admin_username = ?', [$examId, $username]);
+            if ($exists !== null) {
+                return true;
+            }
+            db_exec(
+                'INSERT INTO exam_admin (exam_id, admin_username, granted_by_admin_username, granted_at) VALUES (?, ?, ?, ?)',
+                [$examId, $username, $admin['username'], $now]
+            );
+            audit_write(
+                $examId,
+                null,
+                null,
+                (string) $admin['username'],
+                'admin_granted',
+                $target['display_name'] . ' can manage this exam.'
+            );
+            return false;
+        });
+    } catch (Throwable $e) {
+        $text = $e->getMessage();
+        if (str_contains($text, 'Duplicate') || str_contains($text, 'PRIMARY')) {
+            return ['ok' => true, 'message' => $target['display_name'] . ' can already manage this exam.', 'exam_id' => $examId];
+        }
+        $lockedOut = exam_lock_failure($e);
+        if ($lockedOut !== null) {
+            return ['ok' => false, 'message' => $lockedOut];
+        }
+        throw $e;
+    }
+    if ($already) {
         return ['ok' => true, 'message' => $target['display_name'] . ' can already manage this exam.', 'exam_id' => $examId];
     }
-    $now = hk_now()->format('Y-m-d H:i:s');
-    db_exec(
-        'INSERT INTO exam_admin (exam_id, admin_username, granted_by_admin_username, granted_at) VALUES (?, ?, ?, ?)',
-        [$examId, $username, $admin['username'], $now]
-    );
-    audit_write(
-        $examId,
-        null,
-        null,
-        (string) $admin['username'],
-        'admin_granted',
-        $target['display_name'] . ' can manage this exam.'
-    );
     return ['ok' => true, 'message' => $target['display_name'] . ' can manage this exam.', 'exam_id' => $examId, 'row' => $username];
 }
 
@@ -1553,25 +1841,45 @@ function revoke_admin_action(array $admin, string $examId, string $username): ar
     if (!can_grant_access($admin, $exam)) {
         return ['ok' => false, 'message' => 'Only a professor can remove an admin.'];
     }
-    if ($username === (string) $exam['created_by_admin_username']) {
-        return ['ok' => false, 'message' => 'The person who created this exam must keep access.'];
-    }
     $target = db_one('SELECT display_name FROM admin_user WHERE username = ?', [$username]);
-    db_exec('DELETE FROM exam_admin WHERE exam_id = ? AND admin_username = ?', [$examId, $username]);
-    audit_write(
-        $examId,
-        null,
-        null,
-        (string) $admin['username'],
-        'admin_revoked',
-        ($target['display_name'] ?? $username) . ' can no longer manage this exam.'
-    );
+    try {
+        $removed = db_tx(static function () use ($admin, $examId, $username, $target): bool {
+            $locked = lock_exam_for_change($examId, $admin, true);
+            if ($username === (string) $locked['created_by_admin_username']) {
+                throw new RuntimeException('keep-creator');
+            }
+            $gone = db_exec('DELETE FROM exam_admin WHERE exam_id = ? AND admin_username = ?', [$examId, $username]);
+            if ($gone < 1) {
+                return false;
+            }
+            audit_write(
+                $examId,
+                null,
+                null,
+                (string) $admin['username'],
+                'admin_revoked',
+                ($target['display_name'] ?? $username) . ' can no longer manage this exam.'
+            );
+            return true;
+        });
+    } catch (Throwable $e) {
+        if ($e->getMessage() === 'keep-creator') {
+            return ['ok' => false, 'message' => 'The person who created this exam must keep access.'];
+        }
+        $lockedOut = exam_lock_failure($e);
+        if ($lockedOut !== null) {
+            return ['ok' => false, 'message' => $lockedOut];
+        }
+        throw $e;
+    }
     $redirect = $username === (string) $admin['username'] ? 'admin/exams.php' : null;
     return [
         'ok' => true,
-        'message' => ($target['display_name'] ?? $username) . ' will no longer see ' . $exam['title'] . '.',
+        'message' => $removed
+            ? ($target['display_name'] ?? $username) . ' will no longer see ' . $exam['title'] . '.'
+            : ($target['display_name'] ?? $username) . ' is not managing this exam.',
         'exam_id' => $examId,
-        'redirect' => $redirect,
+        'redirect' => $removed ? $redirect : null,
     ];
 }
 
@@ -1607,16 +1915,35 @@ function rename_group_action(array $admin, string $groupId, string $name): array
     if (mb_strlen($name) > 248) {
         return ['ok' => false, 'errors' => ['display_name' => 'Use a group name of 248 characters or fewer.'], 'message' => 'Use a shorter group name.'];
     }
-    db_exec('UPDATE project_group SET display_name = ? WHERE group_id = ?', [$name, $groupId]);
-    touch_exam((string) $context['exam']['exam_id']);
-    audit_write(
-        (string) $context['exam']['exam_id'],
-        null,
-        null,
-        (string) $admin['username'],
-        'group_updated',
-        'Renamed the group to ' . $name . '.'
-    );
+    $examId = (string) $context['exam']['exam_id'];
+    try {
+        db_tx(static function () use ($admin, $examId, $groupId, $name): void {
+            lock_exam_for_change($examId, $admin);
+            $locked = db_one('SELECT group_id FROM project_group WHERE group_id = ? AND exam_id = ? FOR UPDATE', [$groupId, $examId]);
+            if ($locked === null) {
+                throw new RuntimeException('missing-group');
+            }
+            db_exec('UPDATE project_group SET display_name = ? WHERE group_id = ? AND exam_id = ?', [$name, $groupId, $examId]);
+            touch_exam($examId);
+            audit_write(
+                $examId,
+                null,
+                null,
+                (string) $admin['username'],
+                'group_updated',
+                'Renamed the group to ' . $name . '.'
+            );
+        });
+    } catch (Throwable $e) {
+        if ($e->getMessage() === 'missing-group') {
+            return ['ok' => false, 'message' => 'That group was not found.'];
+        }
+        $lockedOut = exam_lock_failure($e);
+        if ($lockedOut !== null) {
+            return ['ok' => false, 'message' => $lockedOut];
+        }
+        throw $e;
+    }
     return ['ok' => true, 'message' => 'Group name saved.', 'row' => $groupId];
 }
 
@@ -1640,10 +1967,11 @@ function add_member_action(array $admin, string $groupId, string $studentId): ar
     }
     try {
         $message = db_tx(static function () use ($admin, $context, $examId, $groupId, $studentId, $student): string {
-            if (lock_exam($examId) === null) {
-                throw new RuntimeException('missing-exam');
+            lock_exam_for_change($examId, $admin);
+            $lockedGroup = db_one('SELECT group_id FROM project_group WHERE group_id = ? AND exam_id = ? FOR UPDATE', [$groupId, $examId]);
+            if ($lockedGroup === null) {
+                throw new RuntimeException('missing-group');
             }
-            db_one('SELECT group_id FROM project_group WHERE group_id = ? AND exam_id = ? FOR UPDATE', [$groupId, $examId]);
             $other = db_one(
                 'SELECT g.group_id, g.display_name
                  FROM group_member gm
@@ -1701,9 +2029,13 @@ function add_member_action(array $admin, string $groupId, string $studentId): ar
             return $student['display_name'] . ' is now in ' . $context['group']['display_name'] . '.';
         });
     } catch (Throwable $e) {
+        $lockedOut = exam_lock_failure($e);
+        if ($lockedOut !== null) {
+            return ['ok' => false, 'message' => $lockedOut];
+        }
         $text = $e->getMessage();
-        if ($text === 'missing-exam') {
-            return ['ok' => false, 'message' => 'That exam is not available.'];
+        if ($text === 'missing-group') {
+            return ['ok' => false, 'message' => 'That group was not found.'];
         }
         if (str_starts_with($text, 'seated:')) {
             return ['ok' => false, 'message' => 'Clear ' . substr($text, 7) . '\'s time slot before moving the last member.'];
@@ -1735,15 +2067,20 @@ function remove_member_action(array $admin, string $groupId, string $studentId):
     }
     try {
         $message = db_tx(static function () use ($admin, $context, $examId, $groupId, $studentId, $student): string {
-            if (lock_exam($examId) === null) {
-                throw new RuntimeException('missing-exam');
-            }
+            lock_exam_for_change($examId, $admin);
             $lockedGroup = db_one(
                 'SELECT group_id FROM project_group WHERE group_id = ? AND exam_id = ? FOR UPDATE',
                 [$groupId, $examId]
             );
             if ($lockedGroup === null) {
                 throw new RuntimeException('missing-group');
+            }
+            $still = db_one(
+                'SELECT student_id FROM group_member WHERE group_id = ? AND student_id = ? FOR UPDATE',
+                [$groupId, $studentId]
+            );
+            if ($still === null) {
+                throw new RuntimeException('not-in-group');
             }
             $seat = db_one('SELECT assignment_id FROM assignment WHERE group_id = ? FOR UPDATE', [$groupId]);
             $count = (int) db_value('SELECT COUNT(*) FROM group_member WHERE group_id = ?', [$groupId]);
@@ -1776,14 +2113,18 @@ function remove_member_action(array $admin, string $groupId, string $studentId):
             return $student['display_name'] . ' was removed from ' . $context['group']['display_name'] . '.';
         });
     } catch (Throwable $e) {
+        $lockedOut = exam_lock_failure($e);
+        if ($lockedOut !== null) {
+            return ['ok' => false, 'message' => $lockedOut];
+        }
         if ($e->getMessage() === 'seated') {
             return ['ok' => false, 'message' => 'Clear this group\'s time slot before removing the last member.'];
         }
         if ($e->getMessage() === 'missing-group') {
             return ['ok' => false, 'message' => 'That group was not found.'];
         }
-        if ($e->getMessage() === 'missing-exam') {
-            return ['ok' => false, 'message' => 'That exam is not available.'];
+        if ($e->getMessage() === 'not-in-group') {
+            return ['ok' => false, 'message' => 'That student is not in this group.'];
         }
         throw $e;
     }
@@ -1811,11 +2152,10 @@ function set_student_active_action(array $admin, string $examId, string $student
         ];
     }
     $now = hk_now()->format('Y-m-d H:i:s');
-    $saved = db_tx(static function () use ($admin, $examId, $studentId, $active, $now): ?array {
-        if (lock_exam($examId) === null) {
-            return null;
-        }
-        $locked = db_one(
+    try {
+        $saved = db_tx(static function () use ($admin, $examId, $studentId, $active, $now): ?array {
+            lock_exam_for_change($examId, $admin, true);
+            $locked = db_one(
             'SELECT student_id, display_name FROM student_account WHERE student_id = ? AND exam_id = ? FOR UPDATE',
             [$studentId, $examId]
         );
@@ -1835,8 +2175,15 @@ function set_student_active_action(array $admin, string $examId, string $student
             $active ? 'account_enabled' : 'account_disabled',
             ($active ? 'Enabled ' : 'Disabled ') . $locked['display_name'] . ' (' . $studentId . ') for this exam.'
         );
-        return $locked;
-    });
+            return $locked;
+        });
+    } catch (Throwable $e) {
+        $lockedOut = exam_lock_failure($e);
+        if ($lockedOut !== null) {
+            return ['ok' => false, 'message' => $lockedOut];
+        }
+        throw $e;
+    }
     if ($saved === null) {
         return ['ok' => false, 'message' => 'That student is not in this exam.'];
     }

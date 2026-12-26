@@ -253,40 +253,55 @@ function retry_exam_delivery(array $admin, array $exam, array $delivery): array
 {
     $type = (string) ($delivery['email_type'] ?? '');
     if ($type === 'entry') {
-        $result = issue_email_credential($exam, $delivery, (string) $admin['username'], true);
-        if (!empty($result['attempted'])) {
-            mark_delivery_resent((string) $delivery['delivery_id']);
+        $result = issue_email_credential($exam, $delivery, (string) $admin['username'], true, (string) $delivery['delivery_id']);
+        if (($result['status'] ?? '') === 'skipped') {
+            return $result;
         }
         if (!empty($result['ok'])) {
             $result['message'] = 'A new entry password was sent to ' . $delivery['display_name'] . '.';
         }
         return $result;
     }
-    $member = db_one(
-        'SELECT group_id FROM group_member WHERE exam_id = ? AND student_id = ?',
-        [$exam['exam_id'], $delivery['student_id']]
-    );
-    if ($member === null) {
-        return ['ok' => false, 'message' => 'That student is not in a group.'];
-    }
-    $seat = db_one('SELECT timeslot_id FROM assignment WHERE group_id = ?', [$member['group_id']]);
-    if ($seat === null) {
-        return ['ok' => false, 'message' => 'This group no longer has a time slot.'];
-    }
-    if ($type === 'result') {
-        $mail = notify_result($exam, (string) $member['group_id'], (string) $seat['timeslot_id'], (string) $admin['username']);
-    } elseif ($type === 'time_change') {
-        $mail = notify_time_change($exam, (string) $member['group_id'], '', (string) $seat['timeslot_id'], (string) $admin['username']);
-    } else {
+    if ($type !== 'result' && $type !== 'time_change') {
         return ['ok' => false, 'message' => 'That email cannot be retried from this page.'];
     }
-    $attempted = (int) ($mail['sent'] ?? 0) + (int) ($mail['failed'] ?? 0) > 0;
-    if ($attempted) {
-        mark_delivery_resent((string) $delivery['delivery_id']);
+    try {
+        return db_mutex('exam-mail:' . $exam['exam_id'], static function () use ($admin, $exam, $delivery, $type): array {
+            $member = db_one(
+                'SELECT group_id FROM group_member WHERE exam_id = ? AND student_id = ?',
+                [$exam['exam_id'], $delivery['student_id']]
+            );
+            if ($member === null) {
+                return ['ok' => false, 'message' => 'That student is not in a group.'];
+            }
+            $seat = db_one('SELECT timeslot_id FROM assignment WHERE group_id = ?', [$member['group_id']]);
+            if ($seat === null) {
+                return ['ok' => false, 'message' => 'This group no longer has a time slot.'];
+            }
+            $claimed = db_exec(
+                'UPDATE credential_delivery SET status = "resent"
+                 WHERE delivery_id = ? AND exam_id = ? AND status = "failed"',
+                [(string) $delivery['delivery_id'], (string) $exam['exam_id']]
+            );
+            if ($claimed < 1) {
+                return ['ok' => false, 'message' => 'Only a failed email can be retried.'];
+            }
+            if ($type === 'result') {
+                $mail = notify_result($exam, (string) $member['group_id'], (string) $seat['timeslot_id'], (string) $admin['username']);
+            } else {
+                $mail = notify_time_change($exam, (string) $member['group_id'], '', (string) $seat['timeslot_id'], (string) $admin['username']);
+            }
+            $ok = (int) ($mail['sent'] ?? 0) > 0 && (int) ($mail['failed'] ?? 0) === 0;
+            return [
+                'ok' => $ok,
+                'message' => $ok ? 'The email was sent again.' : 'The email could not be sent.',
+            ];
+        });
+    } catch (Throwable $error) {
+        $lockedOut = exam_lock_failure($error);
+        if ($lockedOut !== null) {
+            return ['ok' => false, 'message' => $lockedOut];
+        }
+        throw $error;
     }
-    $ok = (int) ($mail['sent'] ?? 0) > 0 && (int) ($mail['failed'] ?? 0) === 0;
-    return [
-        'ok' => $ok,
-        'message' => $ok ? 'The email was sent again.' : 'The email could not be sent.',
-    ];
 }
