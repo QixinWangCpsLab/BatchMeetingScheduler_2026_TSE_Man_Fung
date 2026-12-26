@@ -12,6 +12,74 @@ function wizard_url(string $examId, int $step): string
     return $path;
 }
 
+function wizard_round_input(mixed $raw): array
+{
+    if (!is_array($raw) || $raw === []) {
+        return ['ok' => false, 'message' => 'Add at least one round.'];
+    }
+    foreach (array_keys($raw) as $key) {
+        if (!is_int($key) && !(is_string($key) && ctype_digit($key))) {
+            return ['ok' => false, 'message' => 'Check the rounds and try again.'];
+        }
+    }
+    ksort($raw, SORT_NUMERIC);
+    $rows = [];
+    $expected = 0;
+    foreach ($raw as $key => $row) {
+        if ((int) $key !== $expected || !is_array($row)) {
+            return ['ok' => false, 'message' => 'Check the rounds and try again.'];
+        }
+        $expected++;
+        $rows[] = [
+            'start' => trim((string) ($row['start_at'] ?? '')),
+            'deadline' => trim((string) ($row['deadline'] ?? '')),
+        ];
+    }
+    if (count($rows) > 20) {
+        return ['ok' => false, 'message' => 'Enter 20 rounds or fewer.'];
+    }
+    return ['ok' => true, 'rows' => $rows];
+}
+
+function wizard_round_control(int $index, string $field, string $label, string $value, bool $fixed, string $help): string
+{
+    $slug = $field === 'deadline' ? 'deadline' : 'start';
+    $column = $field === 'deadline' ? 'deadline' : 'start_at';
+    $id = 'round-' . $index . '-' . $slug;
+    if ($fixed) {
+        return '<input type="hidden" data-round-field="' . $slug . '" name="rounds[' . $index . '][' . $column . ']" value="' . e($value) . '">'
+            . text_field('round_view_' . $slug . '_' . $index, $label, $value, [
+                'id' => $id,
+                'type' => 'datetime-local',
+                'disabled' => true,
+                'help' => $help,
+            ]);
+    }
+    $html = text_field('rounds[' . $index . '][' . $column . ']', $label, $value, [
+        'id' => $id,
+        'type' => 'datetime-local',
+        'required' => true,
+        'help' => $help,
+    ]);
+    $needle = 'id="' . $id . '" value=';
+    return str_replace($needle, 'id="' . $id . '" data-round-field="' . $slug . '" value=', $html);
+}
+
+function wizard_round_block(int $index, ?string $start, ?string $deadline, bool $fixed, bool $keep): string
+{
+    $html = '<div class="wizard-round" data-round-block' . ($keep ? ' data-round-keep="1"' : '') . '>';
+    $html .= '<p class="form-label">Round <span data-round-label>' . ($index + 1) . '</span></p>';
+    if ($keep && !$fixed) {
+        $html .= '<p class="form-text">This round has a time slot, so it cannot be removed.</p>';
+    }
+    $startHelp = $fixed ? 'This round has already started or already has choices.' : 'Hong Kong time.';
+    $deadlineHelp = $fixed ? 'This round has already started or already has choices.' : 'Hong Kong time. The deadline must be after the opening time.';
+    $html .= wizard_round_control($index, 'start', 'Opens', hk_input($start), $fixed, $startHelp);
+    $html .= wizard_round_control($index, 'deadline', 'Deadline', hk_input($deadline), $fixed, $deadlineHelp);
+    $html .= '</div>';
+    return $html;
+}
+
 try {
     $admin = require_admin_page();
     $step = (int) ($_GET['step'] ?? $_POST['step'] ?? 1);
@@ -95,7 +163,12 @@ try {
             respond(['ok' => false, 'message' => 'Save the exam before this step.', 'redirect' => wizard_url('', 1)]);
         }
         if ($action === 'step2') {
-            $result = save_first_round_action($admin, $examId, post_str('start_at'), post_str('deadline'));
+            $parsed = wizard_round_input($_POST['rounds'] ?? null);
+            if (empty($parsed['ok'])) {
+                $parsed['redirect'] = wizard_url($examId, 2);
+                respond($parsed);
+            }
+            $result = save_wizard_rounds_action($admin, $examId, $parsed['rows']);
             $result['redirect'] = wizard_url($examId, $go === 'stay' ? 2 : 3);
             respond($result);
         }
@@ -251,7 +324,7 @@ try {
     }
     $steps = [
         1 => 'What is this exam',
-        2 => 'Next round',
+        2 => 'Rounds',
         3 => 'Time slots',
         4 => 'Students and groups',
         5 => 'Access and finish',
@@ -311,9 +384,50 @@ try {
     }
 
     if ($step === 2 && $exam !== null) {
-        $body .= '<form class="js-form" method="post"><input type="hidden" name="csrf" value="' . e(csrf_token()) . '"><input type="hidden" name="action" value="step2"><input type="hidden" name="exam_id" value="' . e($examId) . '">';
-        $body .= text_field('start_at', 'Opens', hk_input($round['start_at'] ?? null), ['type' => 'datetime-local', 'required' => true, 'help' => 'Hong Kong time.']);
-        $body .= text_field('deadline', 'Deadline', hk_input($round['deadline'] ?? null), ['type' => 'datetime-local', 'required' => true, 'help' => 'Hong Kong time. The deadline must be after the opening time.']);
+        $roundRows = db_all(
+            'SELECT r.round_index, r.start_at, r.deadline, r.status,
+                    (SELECT COUNT(*) FROM preference_submission p WHERE p.round_id = r.round_id) AS list_count,
+                    (SELECT COUNT(*) FROM assignment a WHERE a.round_id = r.round_id) AS seat_count
+             FROM exam_round r
+             WHERE r.exam_id = ?
+             ORDER BY r.round_index ASC',
+            [$examId]
+        );
+        $byIndex = [];
+        $maxIndex = 0;
+        foreach ($roundRows as $roundRow) {
+            $number = (int) $roundRow['round_index'];
+            $byIndex[$number] = $roundRow;
+            if ($number > $maxIndex) {
+                $maxIndex = $number;
+            }
+        }
+        if ($maxIndex < 1) {
+            $maxIndex = 1;
+        }
+        $body .= '<form class="js-form" method="post" data-round-stepper><input type="hidden" name="csrf" value="' . e(csrf_token()) . '"><input type="hidden" name="action" value="step2"><input type="hidden" name="exam_id" value="' . e($examId) . '">';
+        $body .= '<label class="form-label" for="round-count">Rounds</label>';
+        $body .= '<div class="d-flex align-items-center gap-2 mb-2">';
+        $body .= '<button class="btn btn-outline-secondary" type="button" data-round-less aria-label="Fewer rounds"><i class="fa-solid fa-minus" aria-hidden="true"></i></button>';
+        $body .= '<input class="form-control round-count-input" id="round-count" data-round-count type="number" min="1" max="20" value="' . $maxIndex . '" inputmode="numeric">';
+        $body .= '<button class="btn btn-outline-secondary" type="button" data-round-more aria-label="More rounds"><i class="fa-solid fa-plus" aria-hidden="true"></i></button>';
+        $body .= '</div>';
+        $body .= '<p class="form-text">Add a round for groups that still need a time slot. Each round has its own opening time and deadline. Finish opens round 1. Later rounds stay ready until you open them on the Rounds page. You can add up to 20.</p>';
+        $body .= '<div data-round-list>';
+        for ($number = 1; $number <= $maxIndex; $number++) {
+            $roundRow = $byIndex[$number] ?? null;
+            $fixed = $roundRow !== null && ((string) $roundRow['status'] !== 'pending' || (int) $roundRow['list_count'] > 0);
+            $keep = $fixed || ($roundRow !== null && (int) $roundRow['seat_count'] > 0);
+            $body .= wizard_round_block(
+                $number - 1,
+                $roundRow === null ? null : (string) $roundRow['start_at'],
+                $roundRow === null ? null : (string) $roundRow['deadline'],
+                $fixed,
+                $keep
+            );
+        }
+        $body .= '</div>';
+        $body .= '<template id="wizard-round-template">' . wizard_round_block(0, null, null, false, false) . '</template>';
         $body .= '<div class="d-flex gap-2"><a class="btn btn-outline-secondary" href="' . e(app_url(wizard_url($examId, 1))) . '">Back</a><button class="btn btn-outline-secondary" name="go" value="stay" type="submit">Save draft</button><button class="btn btn-poly" name="go" value="next" type="submit">Next</button></div></form>';
     }
 

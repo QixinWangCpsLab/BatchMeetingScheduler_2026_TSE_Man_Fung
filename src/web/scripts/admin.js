@@ -1231,8 +1231,119 @@
         });
     };
 
+    function bindRoundStepper() {
+        const form = document.querySelector("[data-round-stepper]");
+        const list = form ? form.querySelector("[data-round-list]") : null;
+        const template = document.getElementById("wizard-round-template");
+        const countInput = form ? form.querySelector("[data-round-count]") : null;
+        const less = form ? form.querySelector("[data-round-less]") : null;
+        const more = form ? form.querySelector("[data-round-more]") : null;
+        if (!form || !list || !template || !template.content.firstElementChild || !countInput || !less || !more) {
+            return;
+        }
+        const max = 20;
+
+        function blocks() {
+            return list.querySelectorAll("[data-round-block]");
+        }
+
+        function renumber() {
+            blocks().forEach(function (block, index) {
+                const label = block.querySelector("[data-round-label]");
+                if (label) {
+                    label.textContent = String(index + 1);
+                }
+                block.querySelectorAll("[data-round-field]").forEach(function (input) {
+                    const kind = input.getAttribute("data-round-field") === "deadline" ? "deadline" : "start";
+                    const column = kind === "deadline" ? "deadline" : "start_at";
+                    const id = "round-" + index + "-" + kind;
+                    input.name = "rounds[" + index + "][" + column + "]";
+                    if (input.type === "hidden") {
+                        return;
+                    }
+                    input.id = id;
+                    const wrap = input.closest(".mb-3");
+                    if (!wrap) {
+                        return;
+                    }
+                    const fieldLabel = wrap.querySelector("label");
+                    if (fieldLabel) {
+                        fieldLabel.setAttribute("for", id);
+                    }
+                    const help = wrap.querySelector(".form-text");
+                    if (help) {
+                        help.id = id + "-help";
+                    }
+                    if (input.getAttribute("aria-describedby")) {
+                        input.setAttribute("aria-describedby", id + "-help");
+                    }
+                });
+            });
+            const count = blocks().length;
+            countInput.value = String(count);
+            const last = blocks()[count - 1];
+            const kept = last && last.getAttribute("data-round-keep") === "1";
+            less.disabled = count <= 1 || kept;
+            less.title = count <= 1
+                ? "At least one round is required."
+                : (kept ? "That round has already started, has choices, or has a time slot, so it stays." : "");
+            more.disabled = count >= max;
+            more.title = count >= max ? "Enter 20 rounds or fewer." : "";
+        }
+
+        function addBlock() {
+            if (blocks().length >= max) {
+                return;
+            }
+            list.appendChild(template.content.firstElementChild.cloneNode(true));
+        }
+
+        function applyCount(announce) {
+            const typed = parseInt(countInput.value, 10);
+            let desired = typed;
+            if (!desired || desired < 1) {
+                desired = 1;
+            }
+            if (desired > max) {
+                desired = max;
+                if (announce) {
+                    toast("Enter 20 rounds or fewer.", "danger");
+                }
+            }
+            while (blocks().length < desired) {
+                addBlock();
+            }
+            while (blocks().length > desired) {
+                const current = blocks();
+                const last = current[current.length - 1];
+                if (last.getAttribute("data-round-keep") === "1") {
+                    if (announce) {
+                        toast("That round has already started, has choices, or has a time slot, so it stays.", "danger");
+                    }
+                    break;
+                }
+                last.remove();
+            }
+            renumber();
+        }
+
+        less.addEventListener("click", function () {
+            countInput.value = String(Math.max(1, blocks().length - 1));
+            applyCount(true);
+        });
+        more.addEventListener("click", function () {
+            countInput.value = String(Math.min(max, blocks().length + 1));
+            applyCount(true);
+        });
+        countInput.addEventListener("change", function () {
+            applyCount(true);
+        });
+        renumber();
+    }
+
     document.querySelectorAll("form").forEach(syncMatch);
     updatePlan();
+    bindRoundStepper();
     document.querySelectorAll("[data-client-table]").forEach(function (el) {
         window.mountClientTable(el);
     });

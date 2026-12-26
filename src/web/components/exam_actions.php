@@ -439,6 +439,187 @@ function save_first_round_action(array $admin, string $examId, string $startRaw,
     ];
 }
 
+function save_wizard_rounds_action(array $admin, string $examId, array $rows): array
+{
+    $exam = managed_exam($admin, $examId);
+    if ($exam === null) {
+        return ['ok' => false, 'message' => 'That exam is not available.'];
+    }
+    if ($exam['status'] === 'completed') {
+        return ['ok' => false, 'message' => 'This exam is completed.'];
+    }
+    $count = count($rows);
+    if ($count < 1) {
+        return ['ok' => false, 'message' => 'Add at least one round.'];
+    }
+    if ($count > 20) {
+        return ['ok' => false, 'message' => 'Enter 20 rounds or fewer.'];
+    }
+    $stored = [];
+    $errors = [];
+    foreach ($rows as $index => $row) {
+        $start = hk_store((string) ($row['start'] ?? ''));
+        $deadline = hk_store((string) ($row['deadline'] ?? ''));
+        $number = $index + 1;
+        if ($start === null) {
+            $errors['rounds[' . $index . '][start_at]'] = 'Choose when round ' . $number . ' opens.';
+        }
+        if ($deadline === null) {
+            $errors['rounds[' . $index . '][deadline]'] = 'Choose a deadline for round ' . $number . '.';
+        }
+        if ($start !== null && $deadline !== null && $start >= $deadline) {
+            $errors['rounds[' . $index . '][deadline]'] = 'The deadline must be after the opening time.';
+        }
+        $stored[] = ['start' => $start, 'deadline' => $deadline];
+    }
+    if ($errors !== []) {
+        return ['ok' => false, 'errors' => $errors, 'message' => 'Check the times and try again.'];
+    }
+    try {
+        $saved = db_tx(static function () use ($admin, $examId, $stored): array {
+            lock_exam_for_change($examId, $admin);
+            $existing = db_all(
+                'SELECT * FROM exam_round WHERE exam_id = ? ORDER BY round_index ASC FOR UPDATE',
+                [$examId]
+            );
+            $byIndex = [];
+            $maxIndex = 0;
+            foreach ($existing as $round) {
+                $index = (int) $round['round_index'];
+                $byIndex[$index] = $round;
+                if ($index > $maxIndex) {
+                    $maxIndex = $index;
+                }
+            }
+            $created = 0;
+            $updated = 0;
+            $removed = 0;
+            $firstId = '';
+            $waiting = count(unassigned_groups($examId));
+            foreach ($stored as $index => $times) {
+                $number = $index + 1;
+                $start = (string) $times['start'];
+                $deadline = (string) $times['deadline'];
+                if (!isset($byIndex[$number])) {
+                    $roundId = uuid_v7();
+                    db_exec(
+                        'INSERT INTO exam_round
+                            (round_id, exam_id, round_index, start_at, deadline, status, created_by_admin_username)
+                         VALUES (?, ?, ?, ?, ?, "pending", ?)',
+                        [$roundId, $examId, $number, $start, $deadline, $admin['username']]
+                    );
+                    audit_write(
+                        $examId,
+                        $roundId,
+                        null,
+                        (string) $admin['username'],
+                        'round_created',
+                        'Round ' . $number . ' added. ' . $waiting . ' groups are still waiting and can choose again. Groups that already have a time slot stay where they are.'
+                    );
+                    if ($number === 1) {
+                        $firstId = $roundId;
+                    }
+                    $created++;
+                    continue;
+                }
+                $round = $byIndex[$number];
+                if ($number === 1) {
+                    $firstId = (string) $round['round_id'];
+                }
+                if ((string) $round['start_at'] === $start && (string) $round['deadline'] === $deadline) {
+                    continue;
+                }
+                if ((string) $round['status'] !== 'pending') {
+                    throw new RuntimeException('not-future:' . $number);
+                }
+                $lists = (int) db_value('SELECT COUNT(*) FROM preference_submission WHERE round_id = ?', [$round['round_id']]);
+                if ($lists > 0) {
+                    throw new RuntimeException('has-lists:' . $number);
+                }
+                db_exec(
+                    'UPDATE exam_round SET start_at = ?, deadline = ? WHERE round_id = ?',
+                    [$start, $deadline, $round['round_id']]
+                );
+                audit_write(
+                    $examId,
+                    (string) $round['round_id'],
+                    null,
+                    (string) $admin['username'],
+                    'round_time_changed',
+                    'Round ' . $number . ' now opens ' . hk_full($start) . ' and closes ' . hk_full($deadline) . '.'
+                );
+                $updated++;
+            }
+            $keep = count($stored);
+            for ($number = $maxIndex; $number > $keep; $number--) {
+                if (!isset($byIndex[$number])) {
+                    continue;
+                }
+                $round = $byIndex[$number];
+                if ((string) $round['status'] !== 'pending') {
+                    throw new RuntimeException('not-removable:' . $number);
+                }
+                $lists = (int) db_value('SELECT COUNT(*) FROM preference_submission WHERE round_id = ?', [$round['round_id']]);
+                if ($lists > 0) {
+                    throw new RuntimeException('has-lists:' . $number);
+                }
+                $seats = (int) db_value('SELECT COUNT(*) FROM assignment WHERE round_id = ?', [$round['round_id']]);
+                if ($seats > 0) {
+                    throw new RuntimeException('has-seats:' . $number);
+                }
+                audit_write(
+                    $examId,
+                    (string) $round['round_id'],
+                    null,
+                    (string) $admin['username'],
+                    'round_removed',
+                    'Removed Round ' . $number . ', which was going to open ' . hk_full((string) $round['start_at']) . '.'
+                );
+                db_exec('DELETE FROM exam_round WHERE round_id = ?', [$round['round_id']]);
+                $removed++;
+            }
+            if ($created > 0 || $updated > 0 || $removed > 0) {
+                touch_exam($examId);
+            }
+            return [
+                'created' => $created,
+                'updated' => $updated,
+                'removed' => $removed,
+                'count' => $keep,
+                'round_id' => $firstId,
+            ];
+        });
+    } catch (Throwable $e) {
+        $lockedOut = exam_lock_failure($e);
+        if ($lockedOut !== null) {
+            return ['ok' => false, 'message' => $lockedOut];
+        }
+        if (preg_match('/^(not-future|has-lists|has-seats|not-removable):(\d+)$/', $e->getMessage(), $match) === 1) {
+            $number = (int) $match[2];
+            $message = match ($match[1]) {
+                'not-future' => 'Round ' . $number . ' has already started, so its times stay.',
+                'has-lists' => 'Groups have already submitted choices for round ' . $number . ', so it stays.',
+                'has-seats' => 'Clear the assigned time slots on round ' . $number . ' before removing it.',
+                default => 'Only a round that has not started can be removed.',
+            };
+            return ['ok' => false, 'message' => $message];
+        }
+        if (str_contains($e->getMessage(), 'uq_exam_round')) {
+            return ['ok' => false, 'message' => 'Someone else just added a round. Reload and try again.'];
+        }
+        throw $e;
+    }
+    $count = (int) $saved['count'];
+    if ($count === 1) {
+        $message = (int) $saved['created'] === 1 ? 'Round 1 added.' : 'Round time updated.';
+    } elseif ((int) $saved['created'] === $count && (int) $saved['updated'] === 0 && (int) $saved['removed'] === 0) {
+        $message = $count . ' rounds added.';
+    } else {
+        $message = 'Saved ' . $count . ' rounds.';
+    }
+    return ['ok' => true, 'message' => $message, 'exam_id' => $examId, 'row' => $saved['round_id']];
+}
+
 function remove_round_action(array $admin, string $roundId): array
 {
     $round = db_one('SELECT * FROM exam_round WHERE round_id = ?', [$roundId]);

@@ -1259,3 +1259,14 @@ body.nav-open .sidebar-backdrop {
     from { background: #e8f6ee; }
     to { background: transparent; }
 }
+
+.round-count-input {
+    width: 4.5rem;
+    text-align: center;
+}
+
+.wizard-round + .wizard-round {
+    margin-top: 0.25rem;
+    padding-top: 1rem;
+    border-top: 1px solid #dee2e6;
+}
