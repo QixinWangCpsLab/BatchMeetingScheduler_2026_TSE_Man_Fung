@@ -56,6 +56,13 @@ function unassigned_groups(string $examId): array
     );
 }
 
+function refuse_allocation(string $examId): void
+{
+    if (allocation_in_progress($examId)) {
+        throw new RuntimeException('allocation-busy');
+    }
+}
+
 function open_round_action(array $admin, string $roundId): array
 {
     $round = db_one('SELECT * FROM exam_round WHERE round_id = ?', [$roundId]);
@@ -76,42 +83,32 @@ function open_round_action(array $admin, string $roundId): array
         return ['ok' => true, 'message' => 'Round ' . $round['round_index'] . ' is already open.', 'exam_id' => $exam['exam_id']];
     }
     try {
-        $result = db_mutex('exam-mail:' . $exam['exam_id'], static function () use ($admin, $round, $exam): array {
-            $result = db_tx(static function () use ($admin, $round, $exam): array {
-                $lockedExam = lock_exam_for_change((string) $exam['exam_id'], $admin);
-                $locked = db_one('SELECT * FROM exam_round WHERE round_id = ? FOR UPDATE', [$round['round_id']]);
-        if ($locked === null || (string) $locked['status'] !== 'pending') {
-            return ['ok' => true, 'mail' => [], 'message' => 'Round ' . $round['round_index'] . ' is already open.'];
-        }
-        $mail = [];
-        $others = db_all(
-            'SELECT * FROM exam_round WHERE exam_id = ? AND status = "open" AND round_id <> ? ORDER BY round_id FOR UPDATE',
-            [$exam['exam_id'], $round['round_id']]
-        );
-        foreach ($others as $other) {
-            $part = fcfs_write_run($other, $lockedExam, (string) $admin['username'], true);
-            foreach ($part['mail'] ?? [] as $item) {
-                $mail[] = $item;
+        $result = db_tx(static function () use ($admin, $round, $exam): array {
+            $lockedExam = lock_exam_for_change((string) $exam['exam_id'], $admin);
+            lock_exam_work_rows((string) $exam['exam_id']);
+            $locked = db_one('SELECT * FROM exam_round WHERE round_id = ? FOR UPDATE', [$round['round_id']]);
+            if ($locked === null || (string) $locked['status'] !== 'pending') {
+                return ['ok' => true, 'message' => 'Round ' . $round['round_index'] . ' is already open.'];
             }
-        }
-        $now = hk_now()->format('Y-m-d H:i:s');
-        db_exec('UPDATE exam_round SET status = "open" WHERE round_id = ?', [$round['round_id']]);
-        if ($lockedExam['status'] === 'draft') {
-            db_exec('UPDATE exam SET status = "active", updated_at = ? WHERE exam_id = ?', [$now, $exam['exam_id']]);
-        } else {
-            touch_exam((string) $exam['exam_id']);
-        }
-        audit_write(
-            (string) $exam['exam_id'],
-            (string) $round['round_id'],
-            null,
-            (string) $admin['username'],
-            'round_opened',
-            'Round ' . $round['round_index'] . ' opened.'
-        );
-                return ['ok' => true, 'mail' => $mail, 'message' => 'Round ' . $round['round_index'] . ' is open.'];
-            });
-            return dispatch_result_mail($result);
+            if (allocation_in_progress((string) $exam['exam_id']) || exam_has_other_open_round((string) $exam['exam_id'], (string) $round['round_id'])) {
+                return ['ok' => false, 'message' => open_round_blocked_message()];
+            }
+            $now = hk_now()->format('Y-m-d H:i:s');
+            db_exec('UPDATE exam_round SET status = "open" WHERE round_id = ?', [$round['round_id']]);
+            if ($lockedExam['status'] === 'draft') {
+                db_exec('UPDATE exam SET status = "active", updated_at = ? WHERE exam_id = ?', [$now, $exam['exam_id']]);
+            } else {
+                touch_exam((string) $exam['exam_id']);
+            }
+            audit_write(
+                (string) $exam['exam_id'],
+                (string) $round['round_id'],
+                null,
+                (string) $admin['username'],
+                'round_opened',
+                'Round ' . $round['round_index'] . ' opened.'
+            );
+            return ['ok' => true, 'message' => 'Round ' . $round['round_index'] . ' is open.'];
         });
     } catch (Throwable $e) {
         $lockedOut = exam_lock_failure($e);
@@ -141,13 +138,16 @@ function close_round_action(array $admin, string $roundId): array
     if ($round['status'] !== 'open') {
         return ['ok' => false, 'message' => 'Only an open round can be closed.'];
     }
-    $result = fcfs_execute($roundId, (string) $admin['username'], true);
-    $result['exam_id'] = $exam['exam_id'];
-    $result['row'] = $roundId;
-    if (empty($result['message'])) {
-        $result['message'] = 'Round ' . $round['round_index'] . ' is closed.';
+    if ((string) $exam['acceptance_mode'] !== 'fcfs') {
+        $result = fcfs_execute($roundId, (string) $admin['username'], true);
+        $result['exam_id'] = $exam['exam_id'];
+        $result['row'] = $roundId;
+        if (empty($result['message'])) {
+            $result['message'] = 'Round ' . $round['round_index'] . ' is closed.';
+        }
+        return $result;
     }
-    return $result;
+    return queue_matching_run($admin, $roundId, true, 'Close accepted.');
 }
 
 function round_is_future(array $round): bool
@@ -183,10 +183,7 @@ function run_now_action(array $admin, string $roundId): array
     }
     $deadline = hk_parse((string) $round['deadline']);
     $close = (string) $round['status'] === 'open' && $deadline !== null && hk_now() >= $deadline;
-    $result = fcfs_execute($roundId, (string) $admin['username'], $close);
-    $result['exam_id'] = $exam['exam_id'];
-    $result['row'] = $roundId;
-    return $result;
+    return queue_matching_run($admin, $roundId, $close, 'Run now accepted.');
 }
 
 function save_round_time(array $admin, string $roundId, string $startRaw, string $deadlineRaw): array
@@ -224,6 +221,7 @@ function save_round_time(array $admin, string $roundId, string $startRaw, string
     try {
         db_tx(static function () use ($admin, $exam, $round, $roundId, $start, $deadline): void {
             lock_exam_for_change((string) $exam['exam_id'], $admin);
+            refuse_allocation((string) $exam['exam_id']);
             $locked = db_one('SELECT * FROM exam_round WHERE round_id = ? FOR UPDATE', [$roundId]);
             if ($locked === null || !round_is_future($locked)) {
                 throw new RuntimeException('not-future');
@@ -636,6 +634,7 @@ function remove_round_action(array $admin, string $roundId): array
     try {
         db_tx(static function () use ($admin, $round, $exam): void {
             lock_exam_for_change((string) $exam['exam_id'], $admin);
+            refuse_allocation((string) $exam['exam_id']);
             $locked = db_one('SELECT * FROM exam_round WHERE round_id = ? FOR UPDATE', [$round['round_id']]);
             if ($locked === null || !round_is_future($locked)) {
                 throw new RuntimeException('not-future');
@@ -733,6 +732,62 @@ function accept_sealed_action(array $admin, string $roundId, int $seed): array
     return ['ok' => false, 'message' => 'Later acceptance is not available yet.'];
 }
 
+function entry_accepted_message(): string
+{
+    return 'Your request has been accepted. It may take some time to send the entry codes.';
+}
+
+function complete_accepted_message(): string
+{
+    return 'Your request has been accepted. It may take some time to complete this exam.';
+}
+
+function queue_entry_batch(array $admin, string $examId): array
+{
+    if (!mail_is_configured()) {
+        return ['ok' => false, 'message' => 'Email is not configured.'];
+    }
+    $accepted = entry_accepted_message();
+    try {
+        $queued = db_tx(static function () use ($admin, $examId): array {
+            lock_exam_for_change($examId, $admin);
+            if (exam_job_unfinished($examId, 'entry_batch_accepted', 'entry_batch_finished')) {
+                return ['ok' => true, 'spawn' => false, 'resume' => true];
+            }
+            if (students_without_delivery($examId) === []) {
+                return ['ok' => true, 'spawn' => false, 'resume' => false, 'message' => 'Every student has already received an entry code.'];
+            }
+            audit_write(
+                $examId,
+                null,
+                null,
+                (string) $admin['username'],
+                'entry_batch_accepted',
+                'Entry codes accepted.'
+            );
+            return ['ok' => true, 'spawn' => true, 'resume' => false];
+        });
+    } catch (Throwable $error) {
+        $lockedOut = exam_lock_failure($error);
+        if ($lockedOut !== null) {
+            return ['ok' => false, 'message' => $lockedOut];
+        }
+        throw $error;
+    }
+    if (empty($queued['ok'])) {
+        return $queued;
+    }
+    if (empty($queued['spawn']) && empty($queued['resume'])) {
+        $queued['exam_id'] = $examId;
+        return $queued;
+    }
+    $shouldSpawn = !empty($queued['spawn']) || exam_mail_lock_free($examId);
+    if ($shouldSpawn && !spawn_exam_worker('entry', $examId)) {
+        return ['ok' => false, 'message' => 'The entry codes could not be started. Try again.', 'exam_id' => $examId];
+    }
+    return ['ok' => true, 'message' => $accepted, 'exam_id' => $examId];
+}
+
 function complete_exam_action(array $admin, string $examId, string $typedCode): array
 {
     $exam = managed_exam($admin, $examId);
@@ -745,43 +800,53 @@ function complete_exam_action(array $admin, string $examId, string $typedCode): 
     if ($typedCode !== (string) $exam['exam_code']) {
         return ['ok' => false, 'errors' => ['confirm_code' => 'Type the exam code to confirm.'], 'message' => 'Type the exam code to confirm.'];
     }
+    $accepted = complete_accepted_message();
     try {
-        $result = db_mutex('exam-mail:' . $examId, static function () use ($admin, $exam, $examId, $typedCode): array {
-            $result = db_tx(static function () use ($admin, $exam, $examId, $typedCode): array {
-                $lockedExam = lock_exam_for_change($examId, $admin, true);
-                if ((string) $lockedExam['status'] === 'completed') {
-                    return ['ok' => false, 'mail' => [], 'message' => 'This exam is already completed.'];
-                }
-                if ($typedCode !== (string) $lockedExam['exam_code']) {
-                    throw new RuntimeException('bad-code');
-                }
-                $open = db_all(
-                    'SELECT * FROM exam_round WHERE exam_id = ? AND status = "open" ORDER BY round_id FOR UPDATE',
-                    [$examId]
-                );
-                $mail = [];
-                foreach ($open as $round) {
-                    $part = fcfs_write_run($round, $lockedExam, (string) $admin['username'], true);
-                    foreach ($part['mail'] ?? [] as $item) {
-                        $mail[] = $item;
-                    }
-                }
-                $now = hk_now()->format('Y-m-d H:i:s');
+        $queued = db_tx(static function () use ($admin, $examId, $typedCode): array {
+            $lockedExam = lock_exam_for_change($examId, $admin, true);
+            lock_exam_work_rows($examId);
+            if ((string) $lockedExam['status'] === 'completed') {
+                return ['ok' => false, 'spawn' => false, 'resume' => false, 'message' => 'This exam is already completed.'];
+            }
+            if ($typedCode !== (string) $lockedExam['exam_code']) {
+                throw new RuntimeException('bad-code');
+            }
+            if (allocation_in_progress($examId) && !exam_job_unfinished($examId, 'complete_accepted', 'complete_finished')) {
+                return ['ok' => false, 'spawn' => false, 'resume' => false, 'message' => allocation_wait_message()];
+            }
+            if (exam_job_unfinished($examId, 'complete_accepted', 'complete_finished')) {
+                return ['ok' => true, 'spawn' => false, 'resume' => true];
+            }
+            $open = db_all(
+                'SELECT * FROM exam_round WHERE exam_id = ? AND status = "open" ORDER BY round_id FOR UPDATE',
+                [$examId]
+            );
+            $stamp = hk_now()->format('Y-m-d H:i:s');
+            foreach ($open as $round) {
+                $runId = uuid_v7();
                 db_exec(
-                    'UPDATE exam SET status = "completed", updated_at = ? WHERE exam_id = ? AND status <> "completed"',
-                    [$now, $examId]
+                    'INSERT INTO match_run (run_id, round_id, algorithm, random_seed, started_at, completed_at)
+                     VALUES (?, ?, "fcfs", NULL, ?, NULL)',
+                    [$runId, $round['round_id'], $stamp]
                 );
                 audit_write(
-                    (string) $exam['exam_id'],
-                    null,
-                    null,
+                    $examId,
+                    (string) $round['round_id'],
+                    $runId,
                     (string) $admin['username'],
-                    'exam_completed',
-                    $lockedExam['title'] . ' was marked completed. Students can no longer choose times.'
+                    'run_accepted',
+                    'Complete accepted. close=1'
                 );
-                return ['ok' => true, 'mail' => $mail, 'message' => 'Exam marked completed.'];
-            });
-            return dispatch_result_mail($result);
+            }
+            audit_write(
+                $examId,
+                null,
+                null,
+                (string) $admin['username'],
+                'complete_accepted',
+                'Mark completed accepted.'
+            );
+            return ['ok' => true, 'spawn' => true, 'resume' => false];
         });
     } catch (Throwable $e) {
         if ($e->getMessage() === 'bad-code') {
@@ -793,8 +858,18 @@ function complete_exam_action(array $admin, string $examId, string $typedCode): 
         }
         throw $e;
     }
-    $result['exam_id'] = $examId;
-    return $result;
+    if (empty($queued['ok'])) {
+        return $queued;
+    }
+    if (empty($queued['spawn']) && empty($queued['resume'])) {
+        $queued['exam_id'] = $examId;
+        return $queued;
+    }
+    $shouldSpawn = !empty($queued['spawn']) || exam_mail_lock_free($examId);
+    if ($shouldSpawn && !spawn_exam_worker('complete', $examId)) {
+        return ['ok' => false, 'message' => 'The exam could not be completed. Try again.', 'exam_id' => $examId];
+    }
+    return ['ok' => true, 'message' => $accepted, 'exam_id' => $examId];
 }
 
 function delete_draft_action(array $admin, string $examId, string $typedCode): array
@@ -903,6 +978,7 @@ function add_timeslots_action(array $admin, string $examId, array $input): array
     try {
         db_tx(static function () use ($admin, $examId, $plan): void {
             lock_exam_for_change($examId, $admin);
+            refuse_allocation($examId);
             $clash = session_name_clash($examId, $plan['rows']);
             if ($clash !== null) {
                 throw new RuntimeException('session-clash:' . $clash);
@@ -963,6 +1039,7 @@ function delete_free_timeslots(array $admin, string $examId, array $timeslotIds,
     try {
         db_tx(static function () use ($admin, $examId, $ids, $draftOnly, &$removed, &$blocked, &$kept): void {
             $locked = lock_exam_for_change($examId, $admin);
+            refuse_allocation($examId);
             if ($draftOnly && (string) $locked['status'] !== 'draft') {
                 throw new RuntimeException('not-draft');
             }
@@ -1127,6 +1204,7 @@ function replace_timeslot_action(array $admin, string $timeslotId, string $start
     try {
         db_tx(static function () use ($admin, $exam, $timeslotId, $start, $end, $newId): void {
             lock_exam_for_change((string) $exam['exam_id'], $admin);
+            refuse_allocation((string) $exam['exam_id']);
             $locked = db_one('SELECT * FROM exam_timeslot WHERE timeslot_id = ? FOR UPDATE', [$timeslotId]);
             if ($locked === null || (string) $locked['exam_id'] !== (string) $exam['exam_id']) {
                 throw new RuntimeException('slot-missing');
@@ -1496,6 +1574,7 @@ function move_group_action(array $admin, string $groupId, string $timeslotId, st
         return db_mutex('exam-mail:' . $exam['exam_id'], static function () use ($admin, $group, $exam, $timeslotId, $expectedTimeslotId): array {
             $message = db_tx(static function () use ($admin, $group, $exam, $timeslotId, $expectedTimeslotId): array {
                 lock_exam_for_change((string) $exam['exam_id'], $admin);
+                refuse_allocation((string) $exam['exam_id']);
                 $round = db_one(
                     'SELECT * FROM exam_round WHERE exam_id = ? ORDER BY round_index DESC LIMIT 1 FOR UPDATE',
                     [$exam['exam_id']]
@@ -1622,6 +1701,7 @@ function swap_groups_action(array $admin, string $leftId, string $rightId, strin
         return db_mutex('exam-mail:' . $exam['exam_id'], static function () use ($admin, $exam, $left, $right, $leftId, $rightId, $expectedLeft, $expectedRight): array {
             $swapped = db_tx(static function () use ($admin, $exam, $left, $right, $expectedLeft, $expectedRight): array {
                 lock_exam_for_change((string) $exam['exam_id'], $admin);
+                refuse_allocation((string) $exam['exam_id']);
             $firstId = (string) $left['group_id'];
             $secondId = (string) $right['group_id'];
             if ($secondId < $firstId) {
@@ -1711,6 +1791,7 @@ function clear_group_action(array $admin, string $groupId): array
         db_mutex('exam-mail:' . $exam['exam_id'], static function () use ($admin, $group, $exam, $groupId): void {
             db_tx(static function () use ($admin, $group, $exam, $groupId): void {
                 lock_exam_for_change((string) $exam['exam_id'], $admin);
+                refuse_allocation((string) $exam['exam_id']);
             $lockedGroup = db_one(
                 'SELECT group_id FROM project_group WHERE group_id = ? AND exam_id = ? FOR UPDATE',
                 [$groupId, $exam['exam_id']]

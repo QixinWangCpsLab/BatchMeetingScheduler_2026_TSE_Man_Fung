@@ -129,7 +129,6 @@ function breadcrumb_html(array $crumbs): string
 
 function render_admin(array $admin, array $page, string $body): void
 {
-    catch_up_due_rounds();
     header('Content-Type: text/html; charset=utf-8');
     $active = (string) ($page['nav'] ?? '');
     $exam = $page['exam'] ?? null;
@@ -207,6 +206,17 @@ function modal_start(string $id, string $title, string $actionName, array $hidde
         . '<button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cancel"></button></div>'
         . '<div class="modal-body">';
     return $html;
+}
+
+function modal_notice(string $id, string $title, string $body): string
+{
+    return '<div class="modal fade" id="' . e($id) . '" tabindex="-1" aria-labelledby="' . e($id) . '-title" aria-hidden="true">'
+        . '<div class="modal-dialog"><div class="modal-content">'
+        . '<div class="modal-header"><h2 class="modal-title h5" id="' . e($id) . '-title">' . e($title) . '</h2>'
+        . '<button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button></div>'
+        . '<div class="modal-body"><p>' . e($body) . '</p></div>'
+        . '<div class="modal-footer"><button type="button" class="btn btn-poly" data-bs-dismiss="modal">Close</button></div>'
+        . '</div></div></div>';
 }
 
 function modal_end(string $confirm, bool $danger = false, string $busy = 'Saving', bool $locked = false): string

@@ -22,6 +22,7 @@ require_once dirname(__DIR__) . '/components/slots.php';
 require_once dirname(__DIR__) . '/components/matching.php';
 require_once dirname(__DIR__) . '/email/mailer.php';
 require_once dirname(__DIR__) . '/email/notify.php';
+require_once dirname(__DIR__) . '/email/send.php';
 require_once dirname(__DIR__) . '/algo/fcfs.php';
 require_once dirname(__DIR__) . '/algo/sealed.php';
 require_once __DIR__ . '/jobs.php';

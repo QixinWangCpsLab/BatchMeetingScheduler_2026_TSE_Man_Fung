@@ -86,7 +86,9 @@ function fcfs_load_submissions(string $examId, string $roundId): array
     $submissions = db_all(
         'SELECT submission_id, group_id, submitted_at
          FROM preference_submission
-         WHERE round_id = ? AND status = "current" AND group_id IN (' . $placeholders . ')',
+         WHERE round_id = ? AND status = "current" AND group_id IN (' . $placeholders . ')
+         ORDER BY submission_id
+         FOR UPDATE',
         array_merge([$roundId], $ids)
     );
     $byId = [];
@@ -154,17 +156,47 @@ function fcfs_store_closed(string $roundId, string $startAt, string $now, string
     return $startAt;
 }
 
-function fcfs_write_run(array $round, array $exam, ?string $actor, bool $close): array
+function fcfs_write_run(array $round, array $exam, ?string $actor, bool $close, ?string $existingRunId = null): array
 {
     $roundId = (string) $round['round_id'];
     $examId = (string) $exam['exam_id'];
     $now = hk_now()->format('Y-m-d H:i:s');
     $mail = [];
+    $ownedRun = null;
+    if ($existingRunId !== null && $existingRunId !== '') {
+        $owned = db_one(
+            'SELECT run_id, completed_at FROM match_run WHERE run_id = ? AND round_id = ? FOR UPDATE',
+            [$existingRunId, $roundId]
+        );
+        if ($owned === null || $owned['completed_at'] !== null) {
+            return [
+                'ok' => true,
+                'mail' => [],
+                'message' => 'This run is already finished.',
+                'assigned' => 0,
+                'round_id' => $roundId,
+                'exam_id' => $examId,
+                'finish_after_mail' => false,
+            ];
+        }
+        $ownedRun = $existingRunId;
+    }
+    $completeOwned = static function () use ($ownedRun, $roundId, $now): void {
+        if ($ownedRun === null) {
+            return;
+        }
+        db_exec(
+            'UPDATE match_run SET completed_at = ? WHERE run_id = ? AND round_id = ? AND completed_at IS NULL',
+            [$now, $ownedRun, $roundId]
+        );
+    };
     if (($exam['status'] ?? '') === 'completed') {
-        return ['ok' => false, 'mail' => [], 'message' => 'This exam is completed.', 'assigned' => 0];
+        $completeOwned();
+        return ['ok' => false, 'mail' => [], 'message' => 'This exam is completed.', 'assigned' => 0, 'finish_after_mail' => false];
     }
     // A second automatic close must not insert another match_run. Manual Run now passes $close false and may still assign whoever is left.
     if ($close && !in_array((string) $round['status'], ['pending', 'open'], true)) {
+        $completeOwned();
         return [
             'ok' => true,
             'mail' => [],
@@ -172,6 +204,7 @@ function fcfs_write_run(array $round, array $exam, ?string $actor, bool $close):
             'assigned' => 0,
             'round_id' => $roundId,
             'exam_id' => $examId,
+            'finish_after_mail' => false,
         ];
     }
     if ($close && in_array((string) $round['status'], ['pending', 'open'], true)) {
@@ -188,10 +221,11 @@ function fcfs_write_run(array $round, array $exam, ?string $actor, bool $close):
         $round['status'] = 'closed';
     }
     if ((string) $exam['acceptance_mode'] !== 'fcfs') {
+        $completeOwned();
         if ($close) {
-            return ['ok' => true, 'mail' => [], 'message' => 'Round closed. Later acceptance is not available yet, so no time slots were assigned.', 'assigned' => 0];
+            return ['ok' => true, 'mail' => [], 'message' => 'Round closed. Later acceptance is not available yet, so no time slots were assigned.', 'assigned' => 0, 'finish_after_mail' => false];
         }
-        return ['ok' => false, 'mail' => [], 'message' => 'Later acceptance is not available yet.', 'assigned' => 0];
+        return ['ok' => false, 'mail' => [], 'message' => 'Later acceptance is not available yet.', 'assigned' => 0, 'finish_after_mail' => false];
     }
     $submissions = fcfs_load_submissions($examId, $roundId);
     $slotRows = db_all(
@@ -215,16 +249,28 @@ function fcfs_write_run(array $round, array $exam, ?string $actor, bool $close):
         static fn (array $row): bool => $row['choices'] !== [] || !str_starts_with((string) $row['submitted_at'], '9999')
     ));
     if ($withLists === [] && !$close) {
-        return ['ok' => true, 'mail' => [], 'message' => 'No list is waiting to be assigned.', 'assigned' => 0, 'round_id' => $roundId, 'exam_id' => $examId];
+        $completeOwned();
+        return ['ok' => true, 'mail' => [], 'message' => 'No list is waiting to be assigned.', 'assigned' => 0, 'round_id' => $roundId, 'exam_id' => $examId, 'finish_after_mail' => false];
     }
     $seed = random_seed();
     $plan = fcfs_plan($withLists, $free, $seed);
-    $runId = uuid_v7();
-    db_exec(
-        'INSERT INTO match_run (run_id, round_id, algorithm, random_seed, started_at, completed_at)
-         VALUES (?, ?, "fcfs", ?, ?, ?)',
-        [$runId, $roundId, $seed, $now, $now]
-    );
+    $finishAfterMail = false;
+    if ($ownedRun !== null) {
+        // Leave completed_at empty until result mail finishes, so a second click cannot start another run.
+        db_exec(
+            'UPDATE match_run SET random_seed = ? WHERE run_id = ? AND round_id = ?',
+            [$seed, $ownedRun, $roundId]
+        );
+        $runId = $ownedRun;
+        $finishAfterMail = true;
+    } else {
+        $runId = uuid_v7();
+        db_exec(
+            'INSERT INTO match_run (run_id, round_id, algorithm, random_seed, started_at, completed_at)
+             VALUES (?, ?, "fcfs", ?, ?, ?)',
+            [$runId, $roundId, $seed, $now, $now]
+        );
+    }
     foreach ($plan['assigned'] as $item) {
         db_exec(
             'INSERT INTO assignment
@@ -278,6 +324,7 @@ function fcfs_write_run(array $round, array $exam, ?string $actor, bool $close):
         'round_id' => $roundId,
         'exam_id' => $examId,
         'run_id' => $runId,
+        'finish_after_mail' => $finishAfterMail,
     ];
 }
 
@@ -298,6 +345,7 @@ function fcfs_execute(string $roundId, ?string $actor, bool $close): array
                 if ($exam === null) {
                     return ['ok' => false, 'mail' => [], 'message' => 'That exam is not available.', 'assigned' => 0];
                 }
+                lock_exam_work_rows((string) $exam['exam_id']);
                 if ($actor !== null && $actor !== '') {
                     $grant = db_one(
                         'SELECT admin_username FROM exam_admin WHERE exam_id = ? AND admin_username = ?',

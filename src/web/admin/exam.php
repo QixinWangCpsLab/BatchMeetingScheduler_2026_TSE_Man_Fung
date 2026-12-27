@@ -42,22 +42,36 @@ try {
         $submitted = (int) db_value('SELECT COUNT(*) FROM preference_submission WHERE round_id = ? AND status = "current"', [$round['round_id']]);
     }
     $openRound = db_one('SELECT * FROM exam_round WHERE exam_id = ? AND status = "open" ORDER BY round_index DESC LIMIT 1', [$examId]);
+    $allocating = allocation_in_progress($examId);
+    $completing = exam_job_unfinished($examId, 'complete_accepted', 'complete_finished');
+    $waitTitle = allocation_wait_message();
+    $completeTitle = complete_accepted_message();
     $actions = roster_export_form($examId);
     if ($exam['status'] === 'draft') {
         $actions .= '<a class="btn btn-poly" href="' . e(app_url(continue_setup_href($examId))) . '">Continue setup</a>';
         if ($round !== null && in_array($round['status'], ['pending', 'open'], true)) {
-            $actions .= '<button class="btn btn-outline-secondary" type="button" data-bs-toggle="modal" data-bs-target="#open-round">Open round</button>';
+            $openTarget = ($openRound !== null && (string) $openRound['round_id'] !== (string) $round['round_id']) || $allocating ? '#open-blocked' : '#open-round';
+            $actions .= '<button class="btn btn-outline-secondary" type="button" data-bs-toggle="modal" data-bs-target="' . e($openTarget) . '">Open round</button>';
         }
     }
     if ($exam['status'] === 'active' && $exam['acceptance_mode'] === 'fcfs' && $openRound !== null) {
-        $actions .= '<a class="btn btn-outline-secondary" href="' . e(app_url('admin/exam-rounds.php?exam=' . rawurlencode($examId) . '&run=' . rawurlencode((string) $openRound['round_id']))) . '">Run now</a>';
-        $actions .= '<button class="btn btn-outline-secondary" type="button" data-bs-toggle="modal" data-bs-target="#close-round">Close round</button>';
+        if ($allocating) {
+            $actions .= '<button class="btn btn-outline-secondary" type="button" disabled title="' . e($waitTitle) . '">Run now</button>';
+            $actions .= '<button class="btn btn-outline-secondary" type="button" disabled title="' . e($waitTitle) . '">Close round</button>';
+        } else {
+            $actions .= '<a class="btn btn-outline-secondary" href="' . e(app_url('admin/exam-rounds.php?exam=' . rawurlencode($examId) . '&run=' . rawurlencode((string) $openRound['round_id']))) . '">Run now</a>';
+            $actions .= '<button class="btn btn-outline-secondary" type="button" data-bs-toggle="modal" data-bs-target="#close-round">Close round</button>';
+        }
     }
     if ($exam['status'] === 'active') {
         $actions .= '<button class="btn btn-outline-secondary" type="button" data-bs-toggle="modal" data-bs-target="#add-round">Add next round</button>';
     }
     if ($exam['status'] !== 'completed') {
-        $actions .= '<button class="btn btn-outline-danger" type="button" data-bs-toggle="modal" data-bs-target="#complete-exam">Mark completed</button>';
+        if ($allocating || $completing) {
+            $actions .= '<button class="btn btn-outline-danger" type="button" disabled title="' . e($allocating ? $waitTitle : $completeTitle) . '">Mark completed</button>';
+        } else {
+            $actions .= '<button class="btn btn-outline-danger" type="button" data-bs-toggle="modal" data-bs-target="#complete-exam">Mark completed</button>';
+        }
     }
     if ($exam['status'] === 'draft' && draft_can_delete($examId)) {
         $actions .= '<button class="btn btn-outline-danger" type="button" data-bs-toggle="modal" data-bs-target="#delete-draft">Delete draft</button>';
@@ -118,18 +132,22 @@ try {
     }
     $body .= '<a href="' . e(app_url('admin/exam-audit.php?exam=' . rawurlencode($examId))) . '">Open activity</a></section></div>';
 
+    $body .= modal_notice('open-blocked', 'Close the open round first', open_round_blocked_message());
+    if ($allocating) {
+        $body .= '<div class="alert alert-warning" role="status">' . e($waitTitle) . ' You can leave this page and come back.</div>';
+    } elseif ($completing) {
+        $body .= '<div class="alert alert-warning" role="status">' . e($completeTitle) . ' You can leave this page and come back.</div>';
+    }
     if ($round !== null) {
-        $others = db_all('SELECT round_index FROM exam_round WHERE exam_id = ? AND status = "open" AND round_id <> ?', [$examId, $round['round_id']]);
-        $body .= modal_start('open-round', 'Open Round ' . $round['round_index'], 'open_round', ['exam_id' => $examId, 'round_id' => $round['round_id']]);
-        if ($others !== []) {
-            $body .= '<p>Round ' . e((string) $others[0]['round_index']) . ' is still open. Its saved times will be assigned and it will close before Round ' . e((string) $round['round_index']) . ' opens.</p>';
-        } else {
+        $blockedOpen = ($openRound !== null && (string) $openRound['round_id'] !== (string) $round['round_id']) || $allocating;
+        if (!$blockedOpen) {
+            $body .= modal_start('open-round', 'Open Round ' . $round['round_index'], 'open_round', ['exam_id' => $examId, 'round_id' => $round['round_id']]);
             $body .= '<p>Students can choose times while this round is open.</p>';
+            $body .= modal_end('Open Round ' . $round['round_index']);
         }
-        $body .= modal_end('Open Round ' . $round['round_index']);
-        if ($openRound !== null) {
+        if ($openRound !== null && !$allocating) {
             $body .= modal_start('close-round', 'Close Round ' . $openRound['round_index'], 'close_round', ['exam_id' => $examId, 'round_id' => $openRound['round_id']]);
-            $body .= '<p>Closing this round assigns times from the choices students saved, earliest choice first. Groups that already have a time stay where they are.</p>';
+            $body .= '<p>Closing this round assigns times from the choices students saved, earliest choice first. Groups that already have a time stay where they are. You can leave this page after the request is accepted.</p>';
             $body .= modal_end('Close Round ' . $openRound['round_index']);
         }
     }
@@ -140,7 +158,7 @@ try {
     $body .= text_field('deadline', 'Deadline', '', ['type' => 'datetime-local', 'help' => 'Hong Kong time.']);
     $body .= modal_end('Add Round ' . $nextIndex);
     $body .= modal_start('complete-exam', 'Mark ' . $exam['title'] . ' completed', 'complete', ['exam_id' => $examId]);
-    $body .= '<p>Students will not be able to submit preferences. You can still review results and activity.</p>';
+    $body .= '<p>Students will not be able to submit preferences. You can still review results and activity. Open rounds are assigned in the background, then the exam is marked completed. You can leave this page after the request is accepted.</p>';
     $body .= text_field('confirm_code', 'Exam code', '', ['match' => $exam['exam_code'], 'help' => 'Type ' . $exam['exam_code'] . ' to confirm.']);
     $body .= modal_end('Mark completed', true, 'Saving', true);
     if ($exam['status'] === 'draft' && draft_can_delete($examId)) {

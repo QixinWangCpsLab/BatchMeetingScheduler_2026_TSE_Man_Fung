@@ -8,11 +8,13 @@ $once = in_array('--once', $argv, true);
 try {
     if ($once) {
         catch_up_due_rounds();
+        resume_accepted_jobs();
         exit(0);
     }
     $pool = new WorkerPool(5, PHP_BINARY, __DIR__ . DIRECTORY_SEPARATOR . 'worker.php');
     while (true) {
         $pool->reap();
+        resume_accepted_jobs();
         $heap = new TimerHeap();
         $waiting = [];
         foreach (timer_jobs() as $job) {

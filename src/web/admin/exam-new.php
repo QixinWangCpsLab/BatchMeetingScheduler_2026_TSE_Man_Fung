@@ -289,22 +289,17 @@ try {
                     respond($opened);
                 }
             }
-            $sent = 0;
-            $failed = 0;
-            if ($send) {
-                $batch = send_entry_batch($exam, students_without_delivery($examId), (string) $admin['username'], false);
-                $sent = (int) ($batch['sent'] ?? 0);
-                $failed = (int) ($batch['failed'] ?? 0);
-            }
             $message = 'Exam saved.';
             if ($open) {
                 $message = 'Round 1 is open.';
             }
             if ($send) {
-                $message .= ' Sent ' . $sent . ' entry codes.';
-                if ($failed > 0) {
-                    $message .= ' ' . $failed . ' could not be sent.';
+                $queued = queue_entry_batch($admin, $examId);
+                if (empty($queued['ok'])) {
+                    $queued['redirect'] = wizard_url($examId, 5);
+                    respond($queued);
                 }
+                $message = trim($message . ' ' . (string) ($queued['message'] ?? ''));
             }
             respond(['ok' => true, 'message' => $message, 'redirect' => 'admin/exam.php?exam=' . rawurlencode($examId)]);
         }

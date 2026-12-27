@@ -59,6 +59,7 @@ try {
         $total = (int) db_value('SELECT COUNT(*) ' . delivery_from() . ' ' . $where, $params);
         $rows = db_all(delivery_sql($where, $sort, $query['order']) . sql_page($query['limit'], $query['offset']), $params);
         $any = (int) db_value('SELECT COUNT(*) FROM credential_delivery WHERE exam_id = ?', [$examId]);
+        $entryRunning = exam_job_unfinished($examId, 'entry_batch_accepted', 'entry_batch_finished');
         $mapped = [];
         foreach ($rows as $row) {
             $actions = '';
@@ -80,7 +81,7 @@ try {
         $emptyHtml = '';
         if ($any === 0 && $query['search'] === '') {
             $emptyHtml = '<div class="empty-state"><p>No email has been sent for this exam yet.</p>';
-            if ($mailReady && $pendingCount > 0) {
+            if ($mailReady && $pendingCount > 0 && !$entryRunning) {
                 $emptyHtml .= '<button type="button" class="btn btn-poly" data-bs-toggle="modal" data-bs-target="#send-modal">Send to everyone who has not received mail</button>';
             }
             $emptyHtml .= '</div>';
@@ -96,22 +97,7 @@ try {
             respond_back($saved, $back);
         }
         if ($action === 'send_pending') {
-            if (!$mailReady) {
-                respond_back(['ok' => false, 'message' => 'Email is not configured.'], $back);
-            }
-            $students = students_without_delivery($examId);
-            if ($students === []) {
-                respond_back(['ok' => true, 'message' => 'Every student has already received an entry code.'], $back);
-            }
-            $batch = send_entry_batch($exam, $students, (string) $admin['username'], false);
-            if (!empty($batch['message']) && (int) ($batch['sent'] ?? 0) === 0 && empty($batch['ok'])) {
-                respond_back(['ok' => false, 'message' => (string) $batch['message']], $back);
-            }
-            $message = 'Sent ' . (int) $batch['sent'] . ' entry codes.';
-            if ((int) $batch['failed'] > 0) {
-                $message .= ' ' . (int) $batch['failed'] . ' could not be sent.';
-            }
-            respond_back(['ok' => true, 'message' => $message], $back);
+            respond_back(queue_entry_batch($admin, $examId), $back);
         }
         if ($action === 'retry') {
             $delivery = db_one(
@@ -139,8 +125,12 @@ try {
     $body .= textarea_field('email_message', 'Message to students', (string) ($exam['email_message'] ?? ''), ['rows' => 4, 'help' => 'Added to every entry email. Leave this blank to send only the entry code. Save it before you send.']);
     $body .= '<button class="btn btn-outline-secondary" type="submit" data-busy-label="Saving">Save message</button>';
     $body .= '</form></section>';
+    $entryRunning = exam_job_unfinished($examId, 'entry_batch_accepted', 'entry_batch_finished');
     if (!$mailReady) {
         $body .= '<div class="alert alert-warning" role="status">Email is not configured.</div>';
+    }
+    if ($entryRunning) {
+        $body .= '<div class="alert alert-warning" role="status">Entry codes are still being sent. You can leave this page and come back.</div>';
     }
     if ($pendingCount === 0) {
         $body .= '<p>Every student has already received an entry code. To replace a password that was already sent, use Email again on the student page.</p>';
@@ -153,9 +143,9 @@ try {
     if ($mailReady && $pendingCount > 0) {
         $sentence = 'Send entry codes to ' . $pendingCount . ' ' . ($pendingCount === 1 ? 'student' : 'students') . '.';
         $body .= modal_start('send-modal', 'Send entry codes', 'send_pending', ['exam_id' => $examId]);
-        $body .= '<p>' . e($sentence) . '</p>';
+        $body .= '<p>' . e($sentence) . ' You can leave this page after the request is accepted.</p>';
         $body .= '<p>To replace a password that was already sent, use Email again on the student page.</p>';
-        $body .= modal_end($sentence, false, 'Sending');
+        $body .= modal_end($sentence, false, 'Saving');
     }
     $body .= modal_start('retry-modal', 'Resend this email', 'retry', ['exam_id' => $examId]);
     $body .= '<input type="hidden" name="delivery_id" id="retry-id" value="">';
@@ -200,7 +190,11 @@ try {
 
     $actions = '';
     if ($mailReady && $pendingCount > 0) {
-        $actions .= '<button class="btn btn-poly" type="button" data-bs-toggle="modal" data-bs-target="#send-modal">Send to everyone who has not received mail</button>';
+        if ($entryRunning) {
+            $actions .= '<button class="btn btn-poly" type="button" disabled title="Entry codes are still being sent. You can leave this page and come back.">Send to everyone who has not received mail</button>';
+        } else {
+            $actions .= '<button class="btn btn-poly" type="button" data-bs-toggle="modal" data-bs-target="#send-modal">Send to everyone who has not received mail</button>';
+        }
     }
     render_admin($admin, [
         'title' => 'Email',

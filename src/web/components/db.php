@@ -108,6 +108,32 @@ function lock_exam(string $examId): ?array
     return db_one('SELECT * FROM exam WHERE exam_id = ? FOR UPDATE', [$examId]);
 }
 
+function lock_exam_work_rows(string $examId): void
+{
+    // Caller already holds the exam row. Lock the rows an allocation reads, in a fixed order.
+    db_all('SELECT round_id FROM exam_round WHERE exam_id = ? ORDER BY round_id FOR UPDATE', [$examId]);
+    db_all('SELECT group_id FROM project_group WHERE exam_id = ? ORDER BY group_id FOR UPDATE', [$examId]);
+    db_all('SELECT timeslot_id FROM exam_timeslot WHERE exam_id = ? ORDER BY timeslot_id FOR UPDATE', [$examId]);
+    db_all(
+        'SELECT a.assignment_id
+         FROM assignment a
+         JOIN exam_round r ON r.round_id = a.round_id
+         WHERE r.exam_id = ?
+         ORDER BY a.assignment_id
+         FOR UPDATE',
+        [$examId]
+    );
+    db_all(
+        'SELECT ps.submission_id
+         FROM preference_submission ps
+         JOIN exam_round r ON r.round_id = ps.round_id
+         WHERE r.exam_id = ? AND ps.status = "current"
+         ORDER BY ps.submission_id
+         FOR UPDATE',
+        [$examId]
+    );
+}
+
 function lock_exam_for_change(string $examId, ?array $admin, bool $allowCompleted = false): array
 {
     $exam = lock_exam($examId);
@@ -147,6 +173,9 @@ function exam_lock_failure(Throwable $error): ?string
     if ($text === 'exam-revoked') {
         return 'You can no longer manage this exam.';
     }
+    if ($text === 'allocation-busy') {
+        return 'Allocation for this round is currently in progress. Please wait.';
+    }
     if ($text === 'lock-timeout' || db_is_conflict($error)) {
         return 'Someone else just changed this. Reload and try again.';
     }
@@ -158,7 +187,13 @@ function db_lock_name(string $key): string
     return 'bms-' . substr(hash('sha256', $key), 0, 32);
 }
 
-function db_mutex(string $key, callable $work): mixed
+function exam_mail_lock_free(string $examId): bool
+{
+    $free = db_value('SELECT IS_FREE_LOCK(?)', [db_lock_name('exam-mail:' . $examId)]);
+    return (string) $free === '1';
+}
+
+function db_mutex(string $key, callable $work, int $waitSeconds = 20): mixed
 {
     if (db_tx_depth() > 0) {
         throw new LogicException('Take the named lock before the database transaction.');
@@ -167,7 +202,7 @@ function db_mutex(string $key, callable $work): mixed
     $name = db_lock_name($key);
     $held = ($depth[$name] ?? 0) > 0;
     if (!$held) {
-        $got = db_value('SELECT GET_LOCK(?, 20)', [$name]);
+        $got = db_value('SELECT GET_LOCK(?, ?)', [$name, $waitSeconds]);
         if ((string) $got !== '1') {
             throw new RuntimeException('lock-timeout');
         }
