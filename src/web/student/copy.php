@@ -208,3 +208,14 @@ function student_upcoming_line(int $roundIndex, string $opens, string $closes): 
 {
     return 'Round ' . $roundIndex . ' opens ' . $opens . ' and closes ' . $closes . '.';
 }
+
+function student_result_line(int $roundIndex): string
+{
+    return 'You will see your time after Round ' . $roundIndex . ' closes. It may not be ready at that exact minute.';
+}
+
+function student_later_line(int $count, int $roundIndex, string $opens, string $closes): string
+{
+    $when = 'Round ' . $roundIndex . ' opens ' . $opens . ' and closes ' . $closes . '.';
+    return (student_many($count) ? 'If your group does not get a time, ' : 'If you do not get a time, ') . $when;
+}

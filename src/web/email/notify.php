@@ -6,18 +6,6 @@ if (!defined('BMS_APP')) {
     exit;
 }
 
-require_once __DIR__ . '/template/result.php';
-require_once __DIR__ . '/template/time_change.php';
-require_once __DIR__ . '/template/admin_account.php';
-
-function mark_delivery_resent(string $deliveryId): void
-{
-    db_exec(
-        'UPDATE credential_delivery SET status = "resent" WHERE delivery_id = ? AND status = "failed"',
-        [$deliveryId]
-    );
-}
-
 function complete_delivery(string $deliveryId, ?string $error): void
 {
     $finished = hk_now()->format('Y-m-d H:i:s');
@@ -91,18 +79,14 @@ function deliver_student_message(
     array $exam,
     array $student,
     ?string $actor,
-    string $subject,
-    string $plain,
-    string $html,
+    array $fields,
     ?string $passwordHash
 ): array {
     $begun = begin_student_delivery($emailType, (string) $student['student_id'], (string) $exam['exam_id'], $actor, $passwordHash);
     if (empty($begun['ok'])) {
         return $begun + ['status' => $begun['status'] ?? 'failed'];
     }
-    $error = mail_is_configured()
-        ? send_entry_mail((string) $student['email'], (string) $student['display_name'], $subject, $plain, $html)
-        : 'Email is not configured.';
+    $error = send_letter((string) $student['email'], (string) $student['display_name'], $emailType, $fields);
     complete_delivery((string) $begun['delivery_id'], $error);
     if ($error !== null) {
         return ['ok' => false, 'status' => 'failed', 'message' => 'The email could not be sent.'];
@@ -138,27 +122,16 @@ function group_still_in_slot(string $groupId, string $timeslotId): bool
     return $seat !== null && (string) $seat['timeslot_id'] === $timeslotId;
 }
 
-function notify_result(array $exam, string $groupId, string $timeslotId, ?string $actor): array
+function deliver_group_letter(string $type, array $exam, string $groupId, ?string $actor, array $fields): array
 {
-    if (!group_still_in_slot($groupId, $timeslotId)) {
-        return ['sent' => 0, 'failed' => 0];
-    }
     $group = db_one('SELECT display_name FROM project_group WHERE group_id = ?', [$groupId]);
-    $name = (string) ($group['display_name'] ?? 'Your group');
-    $when = slot_mail_label((string) $exam['exam_id'], $timeslotId);
+    $fields['exam'] = $exam;
+    $fields['group_name'] = (string) ($group['display_name'] ?? 'Your group');
     $sent = 0;
     $failed = 0;
     foreach (group_mail_students($groupId) as $student) {
-        $result = deliver_student_message(
-            'result',
-            $exam,
-            $student,
-            $actor,
-            'Your time slot for ' . $exam['title'],
-            \EmailTemplate\Result\get_email_plain($exam, (string) $student['display_name'], $name, $when),
-            \EmailTemplate\Result\get_email_html($exam, (string) $student['display_name'], $name, $when),
-            null
-        );
+        $fields['student_name'] = (string) $student['display_name'];
+        $result = deliver_student_message($type, $exam, $student, $actor, $fields, null);
         if (($result['status'] ?? '') === 'sent') {
             $sent++;
         } else {
@@ -166,6 +139,16 @@ function notify_result(array $exam, string $groupId, string $timeslotId, ?string
         }
     }
     return ['sent' => $sent, 'failed' => $failed];
+}
+
+function notify_result(array $exam, string $groupId, string $timeslotId, ?string $actor): array
+{
+    if (!group_still_in_slot($groupId, $timeslotId)) {
+        return ['sent' => 0, 'failed' => 0];
+    }
+    return deliver_group_letter('result', $exam, $groupId, $actor, [
+        'when' => slot_mail_label((string) $exam['exam_id'], $timeslotId),
+    ]);
 }
 
 function notify_result_batch(array $items): array
@@ -189,29 +172,10 @@ function notify_time_change(array $exam, string $groupId, string $before, string
     if (!group_still_in_slot($groupId, $timeslotId)) {
         return ['sent' => 0, 'failed' => 0];
     }
-    $group = db_one('SELECT display_name FROM project_group WHERE group_id = ?', [$groupId]);
-    $name = (string) ($group['display_name'] ?? 'Your group');
-    $after = slot_mail_label((string) $exam['exam_id'], $timeslotId);
-    $sent = 0;
-    $failed = 0;
-    foreach (group_mail_students($groupId) as $student) {
-        $result = deliver_student_message(
-            'time_change',
-            $exam,
-            $student,
-            $actor,
-            'Your time slot changed for ' . $exam['title'],
-            \EmailTemplate\TimeChange\get_email_plain($exam, (string) $student['display_name'], $name, $before, $after),
-            \EmailTemplate\TimeChange\get_email_html($exam, (string) $student['display_name'], $name, $before, $after),
-            null
-        );
-        if (($result['status'] ?? '') === 'sent') {
-            $sent++;
-        } else {
-            $failed++;
-        }
-    }
-    return ['sent' => $sent, 'failed' => $failed];
+    return deliver_group_letter('time_change', $exam, $groupId, $actor, [
+        'before' => $before,
+        'after' => slot_mail_label((string) $exam['exam_id'], $timeslotId),
+    ]);
 }
 
 function mail_outcome_sentence(array $part): string
@@ -240,25 +204,17 @@ function send_admin_account_mail(string $requestedBy, array $account, string $pa
              VALUES (?, "admin_account", NULL, NULL, ?, ?, "pending", ?)',
             [$deliveryId, $account['username'], $requestedBy, $now]
         );
-        $error = mail_is_configured()
-            ? send_entry_mail(
-                (string) $account['email'],
-                (string) $account['display_name'],
-                'Your admin account for Batch Meeting Scheduler',
-                \EmailTemplate\AdminAccount\get_email_plain(
-                    (string) $account['display_name'],
-                    (string) $account['username'],
-                    role_label((string) $account['role']),
-                    $password
-                ),
-                \EmailTemplate\AdminAccount\get_email_html(
-                    (string) $account['display_name'],
-                    (string) $account['username'],
-                    role_label((string) $account['role']),
-                    $password
-                )
-            )
-            : 'Email is not configured.';
+        $error = send_letter(
+            (string) $account['email'],
+            (string) $account['display_name'],
+            'admin_account',
+            [
+                'display_name' => (string) $account['display_name'],
+                'username' => (string) $account['username'],
+                'role_label' => role_label((string) $account['role']),
+                'password' => $password,
+            ]
+        );
         complete_delivery($deliveryId, $error);
         if ($error !== null) {
             return ['ok' => false, 'status' => 'failed', 'message' => 'The account was saved, but the password email could not be sent. Resend it from Password emails.'];

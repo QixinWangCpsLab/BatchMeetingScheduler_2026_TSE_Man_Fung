@@ -20,7 +20,10 @@ function email_frame(string $title, string $innerHtml): string
   body { margin: 0; padding: 24px; background: #f6f3f1; color: #1c1c1c; font-family: "Segoe UI", "PingFang HK", "Microsoft JhengHei", sans-serif; font-size: 16px; line-height: 1.5; }
   .card { max-width: 560px; margin: 0 auto; background: #ffffff; border: 1px solid #e4ddd8; border-radius: 12px; padding: 28px 32px; }
   h1 { font-size: 22px; line-height: 1.3; margin: 0 0 20px; font-weight: 650; }
+  h2 { font-size: 16px; line-height: 1.3; margin: 20px 0 8px; font-weight: 650; }
   p { margin: 0 0 12px; }
+  ul { margin: 0 0 12px; padding-left: 20px; }
+  li { margin: 0 0 4px; }
   .label { color: #5c534c; }
   a { color: #8f3d47; }
   .note { margin-top: 20px; }

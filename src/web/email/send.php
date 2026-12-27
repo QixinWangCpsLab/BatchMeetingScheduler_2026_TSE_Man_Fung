@@ -80,12 +80,15 @@ function issue_email_credential(array $exam, array $student, string $adminUserna
                     return $begun + ['status' => $begun['status'] ?? 'failed'];
                 }
                 $deliveryId = (string) $begun['delivery_id'];
-                $error = send_entry_mail(
+                $error = send_letter(
                     (string) $student['email'],
                     (string) $student['display_name'],
-                    'Your entry code for ' . $exam['title'],
-                    \EmailTemplate\Entry\get_email_plain($exam, (string) $student['student_id'], $password),
-                    \EmailTemplate\Entry\get_email_html($exam, (string) $student['student_id'], $password)
+                    'entry',
+                    [
+                        'exam' => $exam,
+                        'student_id' => (string) $student['student_id'],
+                        'password' => $password,
+                    ]
                 );
                 if ($error === null) {
                     complete_delivery($deliveryId, null);

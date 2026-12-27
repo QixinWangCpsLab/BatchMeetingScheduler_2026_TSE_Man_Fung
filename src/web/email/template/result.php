@@ -1,8 +1,6 @@
 <?php
 declare(strict_types=1);
 
-namespace EmailTemplate\Result;
-
 if (realpath((string) ($_SERVER['SCRIPT_FILENAME'] ?? '')) === __FILE__) {
     http_response_code(404);
     exit;
@@ -10,7 +8,16 @@ if (realpath((string) ($_SERVER['SCRIPT_FILENAME'] ?? '')) === __FILE__) {
 
 require_once __DIR__ . '/frame.php';
 
-function get_email_plain(array $exam, string $studentName, string $groupName, string $when): string
+function email_result(array $exam, string $studentName, string $groupName, string $when): array
+{
+    return [
+        'subject' => 'Your time slot for ' . $exam['title'],
+        'plain' => result_plain($exam, $studentName, $groupName, $when),
+        'html' => result_html($exam, $studentName, $groupName, $when),
+    ];
+}
+
+function result_plain(array $exam, string $studentName, string $groupName, string $when): string
 {
     return $exam['title'] . "\n\n"
         . $studentName . ",\n\n"
@@ -18,7 +25,7 @@ function get_email_plain(array $exam, string $studentName, string $groupName, st
         . 'Open ' . \root_url() . " and sign in as Student to see this time.\n";
 }
 
-function get_email_html(array $exam, string $studentName, string $groupName, string $when): string
+function result_html(array $exam, string $studentName, string $groupName, string $when): string
 {
     $who = \e($studentName);
     $group = \e($groupName);

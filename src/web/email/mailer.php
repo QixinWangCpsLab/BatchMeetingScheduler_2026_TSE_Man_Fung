@@ -6,7 +6,7 @@ if (!defined('BMS_APP')) {
     exit;
 }
 
-require_once __DIR__ . '/email-template.php';
+require_once __DIR__ . '/letter.php';
 
 function mail_raw(string $name): string
 {
@@ -39,7 +39,7 @@ function mail_is_configured(): bool
         && mail_from_address() !== '';
 }
 
-function send_entry_mail(string $to, string $toName, string $subject, string $plain, string $html): ?string
+function send_mail(string $to, string $toName, string $subject, string $plain, string $html): ?string
 {
     if (!mail_is_configured()) {
         return 'Email is not configured.';
@@ -74,4 +74,10 @@ function send_entry_mail(string $to, string $toName, string $subject, string $pl
         error_log('Mail send failed: ' . $reason);
         return mb_substr($reason, 0, 1000);
     }
+}
+
+function send_letter(string $to, string $toName, string $type, array $data): ?string
+{
+    $letter = email_letter($type, $data);
+    return send_mail($to, $toName, $letter['subject'], $letter['plain'], $letter['html']);
 }

@@ -694,7 +694,7 @@ try {
         $body .= '</ul>';
         $mailReady = mail_is_configured();
         $body .= '<form class="js-form" method="post">' . csrf_input() . '<input type="hidden" name="action" value="finish"><input type="hidden" name="exam_id" value="' . e($examId) . '">';
-        $body .= textarea_field('email_message', 'Message to students', (string) ($exam['email_message'] ?? ''), ['rows' => 4, 'help' => 'Added to every entry email. Leave this blank to send only the entry code.']);
+        $body .= textarea_field('email_message', 'Message to students', (string) ($exam['email_message'] ?? ''), ['rows' => 4, 'help' => 'Added at the end of the entry email. The email already explains how a time is given out and when the round opens and closes. A group with other students also lists its members.']);
         $body .= '<div class="form-check"><input class="form-check-input" type="checkbox" name="send_now" id="send_now" value="1"' . ($mailReady ? '' : ' disabled') . '><label class="form-check-label" for="send_now">Send each student their entry code now</label></div>';
         if (!$mailReady) {
             $body .= '<p class="form-text">Email is not configured. Finish without sending.</p>';

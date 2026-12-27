@@ -267,23 +267,48 @@ function student_state_lines(array $view, array $exam, int $count, ?array $group
     }
     if ($state === 'upcoming') {
         $round = $view['round'];
-        return [student_upcoming_line(
-            (int) $round['round_index'],
-            hk_full((string) $round['start_at']),
-            hk_full((string) $round['deadline'])
-        )];
+        $index = (int) $round['round_index'];
+        $lines = [student_upcoming_line($index, hk_full((string) $round['start_at']), hk_full((string) $round['deadline']))];
+        if ((string) $exam['acceptance_mode'] === 'sealed') {
+            $lines[] = 'Times are not given out from these choices yet.';
+            $lines[] = '1 is the time you want most.';
+            if (student_many($count)) {
+                $lines[] = 'Anyone in the group can save.';
+            }
+        } else {
+            $lines[] = 'Earlier choices go first.';
+            $lines[] = student_many($count)
+                ? 'Anyone in the group can save. Saving does not take a time.'
+                : 'Saving does not take a time.';
+            $lines[] = '1 is the time you want most.';
+            $lines[] = student_result_line($index);
+        }
+        $later = student_following_round_line((string) $exam['exam_id'], $index, $count);
+        if ($later !== null) {
+            $lines[] = $later;
+        }
+        return $lines;
     }
     if ($state === 'choose' && $group !== null) {
         $round = $view['round'];
+        $index = (int) $round['round_index'];
         $lines = student_open_lines(
             $count,
             (string) $group['display_name'],
-            (int) $round['round_index'],
+            $index,
             hk_full((string) $round['deadline']),
             (string) $exam['acceptance_mode']
         );
         $lines[] = student_length_line((int) $exam['slot_length_min']);
         $lines[] = student_limit_line($count, (int) $exam['preference_limit']);
+        if ((string) $exam['acceptance_mode'] !== 'sealed') {
+            $lines[] = 'Earlier choices go first.';
+            $lines[] = student_result_line($index);
+        }
+        $later = student_following_round_line((string) $exam['exam_id'], $index, $count);
+        if ($later !== null) {
+            $lines[] = $later;
+        }
         return $lines;
     }
     if ($state === 'closed' && $group !== null) {
@@ -338,6 +363,27 @@ function student_priority_on(?array $assignment, ?array $primary, array $bySubmi
         }
     }
     return null;
+}
+
+function student_following_round_line(string $examId, int $afterIndex, int $count): ?string
+{
+    $later = db_one(
+        'SELECT round_index, start_at, deadline
+         FROM exam_round
+         WHERE exam_id = ? AND round_index > ? AND status IN ("pending", "open")
+         ORDER BY round_index ASC
+         LIMIT 1',
+        [$examId, $afterIndex]
+    );
+    if ($later === null) {
+        return null;
+    }
+    return student_later_line(
+        $count,
+        (int) $later['round_index'],
+        hk_full((string) $later['start_at']),
+        hk_full((string) $later['deadline'])
+    );
 }
 
 function student_lines_html(array $lines): string

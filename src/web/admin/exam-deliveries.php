@@ -122,7 +122,7 @@ try {
     $body .= csrf_input();
     $body .= '<input type="hidden" name="action" value="save_message">';
     $body .= '<input type="hidden" name="exam_id" value="' . e($examId) . '">';
-    $body .= textarea_field('email_message', 'Message to students', (string) ($exam['email_message'] ?? ''), ['rows' => 4, 'help' => 'Added to every entry email. Leave this blank to send only the entry code. Save it before you send.']);
+    $body .= textarea_field('email_message', 'Message to students', (string) ($exam['email_message'] ?? ''), ['rows' => 4, 'help' => 'Added at the end of the entry email. The email already explains how a time is given out and when the round opens and closes. A group with other students also lists its members. Save it before you send.']);
     $body .= '<button class="btn btn-outline-secondary" type="submit" data-busy-label="Saving">Save message</button>';
     $body .= '</form></section>';
     $entryRunning = exam_job_unfinished($examId, 'entry_batch_accepted', 'entry_batch_finished');
