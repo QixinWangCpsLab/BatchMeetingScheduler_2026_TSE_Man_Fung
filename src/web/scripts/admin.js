@@ -884,6 +884,7 @@
                 canvas.querySelectorAll(".offcanvas-body [data-client-table]").forEach(function (el) {
                     window.mountClientTable(el);
                 });
+                applyDetailWidth(canvas, detailWidth());
                 window.bootstrap.Offcanvas.getOrCreateInstance(canvas).show();
             })
             .catch(function () {
@@ -1341,8 +1342,90 @@
         renumber();
     }
 
+    function detailWidth() {
+        const saved = Number(window.localStorage.getItem("bms-detail-width") || "");
+        return Number.isFinite(saved) && saved > 0 ? saved : 400;
+    }
+
+    function applyDetailWidth(canvas, width) {
+        const min = 320;
+        const max = Math.max(min, window.innerWidth - 24);
+        const next = Math.round(Math.min(max, Math.max(min, width)));
+        canvas.style.width = next + "px";
+        canvas.querySelectorAll("table").forEach(function (table) {
+            const node = window.jQuery ? window.jQuery(table) : null;
+            if (node && node.data("bootstrap.table")) {
+                node.bootstrapTable("resetView");
+            }
+        });
+        return next;
+    }
+
+    function bindDetailResize() {
+        const canvas = document.getElementById("detail-canvas");
+        if (!canvas || canvas.querySelector(".detail-resize")) {
+            return;
+        }
+        const grip = document.createElement("div");
+        grip.className = "detail-resize";
+        grip.tabIndex = 0;
+        grip.setAttribute("role", "separator");
+        grip.setAttribute("aria-orientation", "vertical");
+        grip.setAttribute("aria-label", "Drag left to widen this panel");
+        grip.title = "Drag left to widen";
+        canvas.prepend(grip);
+        applyDetailWidth(canvas, detailWidth());
+        let startX = 0;
+        let startWidth = 0;
+
+        function remember(width) {
+            window.localStorage.setItem("bms-detail-width", String(width));
+        }
+
+        grip.addEventListener("pointerdown", function (event) {
+            if (event.button !== 0) {
+                return;
+            }
+            event.preventDefault();
+            startX = event.clientX;
+            startWidth = canvas.getBoundingClientRect().width;
+            grip.setPointerCapture(event.pointerId);
+            document.body.classList.add("detail-resizing");
+        });
+        grip.addEventListener("pointermove", function (event) {
+            if (!grip.hasPointerCapture(event.pointerId)) {
+                return;
+            }
+            applyDetailWidth(canvas, startWidth + (startX - event.clientX));
+        });
+        function endDrag(event) {
+            if (!grip.hasPointerCapture(event.pointerId)) {
+                return;
+            }
+            grip.releasePointerCapture(event.pointerId);
+            document.body.classList.remove("detail-resizing");
+            remember(applyDetailWidth(canvas, canvas.getBoundingClientRect().width));
+        }
+        grip.addEventListener("pointerup", endDrag);
+        grip.addEventListener("pointercancel", endDrag);
+        grip.addEventListener("keydown", function (event) {
+            const current = canvas.getBoundingClientRect().width;
+            if (event.key === "ArrowLeft") {
+                event.preventDefault();
+                remember(applyDetailWidth(canvas, current + 40));
+            } else if (event.key === "ArrowRight") {
+                event.preventDefault();
+                remember(applyDetailWidth(canvas, current - 40));
+            }
+        });
+        window.addEventListener("resize", function () {
+            applyDetailWidth(canvas, canvas.getBoundingClientRect().width || detailWidth());
+        });
+    }
+
     document.querySelectorAll("form").forEach(syncMatch);
     updatePlan();
+    bindDetailResize();
     bindRoundStepper();
     document.querySelectorAll("[data-client-table]").forEach(function (el) {
         window.mountClientTable(el);

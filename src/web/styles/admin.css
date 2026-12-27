@@ -997,6 +997,38 @@ button.chair:hover {
     border-color: #d5dbe2;
 }
 
+#detail-canvas .detail-resize {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    width: 12px;
+    z-index: 5;
+    cursor: ew-resize;
+    touch-action: none;
+}
+
+#detail-canvas .detail-resize::before {
+    content: "";
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    width: 3px;
+    background: #d5dbe2;
+}
+
+#detail-canvas .detail-resize:hover::before,
+#detail-canvas .detail-resize:focus-visible::before,
+body.detail-resizing #detail-canvas .detail-resize::before {
+    background: #8f3d47;
+}
+
+body.detail-resizing {
+    cursor: ew-resize;
+    user-select: none;
+}
+
 .modal-header,
 .offcanvas-header {
     border-bottom-color: #e6ebf0;
